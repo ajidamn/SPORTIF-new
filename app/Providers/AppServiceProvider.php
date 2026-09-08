@@ -6,6 +6,9 @@ use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Notifications\Events\NotificationSent;
 use App\Events\NewNotification;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Http\Request;
+use Illuminate\Cache\RateLimiting\Limit;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -22,6 +25,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        RateLimiter::for('mfa-verification', function (Request $request) {
+            $userKey = $request->user()?->getAuthIdentifier() ?? 'guest';
+            return Limit::perMinute(5)->by($userKey . '|' . $request->ip());
+        });
+
         Event::listen(function (NotificationSent $event) {
             $notification = $event->notification;
             $notifiable = $event->notifiable;

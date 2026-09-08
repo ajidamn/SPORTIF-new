@@ -30,7 +30,7 @@ class LogSistem extends Model
     {
         if (!$data) return $data;
 
-        $sensitiveKeys = ['nik', 'telp', 'no_telp', 'gol_darah', 'password', 'email'];
+        $sensitiveKeys = ['nik', 'telp', 'no_telp', 'gol_darah', 'password', 'email', 'google2fa_secret', 'secret', 'one_time_password'];
         
         foreach ($data as $key => $value) {
             if (in_array($key, $sensitiveKeys) && !empty($value)) {
@@ -40,6 +40,8 @@ class LogSistem extends Model
                 } else {
                     $data[$key] = '*** MASKED ***';
                 }
+            } elseif (is_array($value)) {
+                $data[$key] = self::sanitizePayload($value);
             }
         }
         

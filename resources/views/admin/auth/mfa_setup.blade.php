@@ -26,7 +26,6 @@
 
         <form action="{{ route('admin.mfa.verify') }}" method="POST">
             @csrf
-            <input type="hidden" name="secret" value="{{ $secret }}">
             
             <label for="otp" style="font-size: 14px; font-weight: bold;">Masukkan 6 Digit Kode OTP</label>
             <input type="text" name="one_time_password" id="otp" placeholder="123456" maxlength="6" required autocomplete="off">

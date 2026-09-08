@@ -28,7 +28,7 @@ Route::post('/admin/forgot-password', [AdminAuthController::class, 'submitForgot
 
 // ── Admin MFA ──────────────────────────────────────────────
 Route::get('/admin/mfa/setup', [\App\Http\Controllers\Web\MfaController::class, 'setup'])->name('admin.mfa.setup')->middleware('auth');
-Route::post('/admin/mfa/verify', [\App\Http\Controllers\Web\MfaController::class, 'verifySetup'])->name('admin.mfa.verify')->middleware('auth');
+Route::post('/admin/mfa/verify', [\App\Http\Controllers\Web\MfaController::class, 'verifySetup'])->name('admin.mfa.verify')->middleware(['auth', 'throttle:mfa-verification']);
 
 // ── Admin Panel (Authenticated) ────────────────────────────
 Route::prefix('admin')->name('admin.')->middleware(['auth'])->group(function () {

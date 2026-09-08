@@ -147,14 +147,130 @@ class MfaSecurityTest extends TestCase
         }
 
         for ($i = 0; $i < 6; $i++) {
-            $response = $this->actingAs($user)->post(route('admin.mfa.verify'), [
-                'secret' => $validSecretFormat,
-                'one_time_password' => $invalidOtp
-            ]);
+            $response = $this->actingAs($user)
+                 ->withSession(['mfa_setup_secret' => $validSecretFormat])
+                 ->post(route('admin.mfa.verify'), [
+                     'one_time_password' => $invalidOtp
+                 ]);
         }
 
-        // Will fail because setup route lacks rate limiting (returns 302 back instead of 429)
         $response->assertStatus(429);
+    }
+
+    public function test_browser_submitted_secret_cannot_override_session_secret()
+    {
+        $user = $this->createUserWithoutMfa();
+        
+        $serverSecret = app('pragmarx.google2fa')->generateSecretKey();
+        $browserSecret = app('pragmarx.google2fa')->generateSecretKey();
+        
+        $validOtpForBrowserSecret = app('pragmarx.google2fa')->getCurrentOtp($browserSecret);
+
+        $response = $this->actingAs($user)
+            ->withSession(['mfa_setup_secret' => $serverSecret])
+            ->post('/admin/mfa/verify', [
+                'secret' => $browserSecret,
+                'one_time_password' => $validOtpForBrowserSecret
+            ]);
+
+        $response->assertSessionHasErrors('one_time_password');
+        
+        $user->refresh();
+        $this->assertNull($user->google2fa_secret);
+    }
+
+    public function test_successful_enrollment_uses_session_secret()
+    {
+        $user = $this->createUserWithoutMfa();
+        
+        $serverSecret = app('pragmarx.google2fa')->generateSecretKey();
+        $validOtp = app('pragmarx.google2fa')->getCurrentOtp($serverSecret);
+
+        $response = $this->actingAs($user)
+            ->withSession(['mfa_setup_secret' => $serverSecret])
+            ->post('/admin/mfa/verify', [
+                'one_time_password' => $validOtp
+            ]);
+
+        $response->assertRedirect(route('admin.dashboard'));
+        
+        $user->refresh();
+        $this->assertEquals($serverSecret, $user->google2fa_secret);
+        
+        $rawUser = DB::table('users')->where('id', $user->id)->first();
+        $this->assertNotEquals($serverSecret, $rawUser->google2fa_secret);
+    }
+
+    public function test_pending_enrollment_secret_is_cleared_after_success()
+    {
+        $user = $this->createUserWithoutMfa();
+        
+        $serverSecret = app('pragmarx.google2fa')->generateSecretKey();
+        $validOtp = app('pragmarx.google2fa')->getCurrentOtp($serverSecret);
+
+        $response = $this->actingAs($user)
+            ->withSession(['mfa_setup_secret' => $serverSecret])
+            ->post('/admin/mfa/verify', [
+                'one_time_password' => $validOtp
+            ]);
+
+        $response->assertSessionMissing('mfa_setup_secret');
+    }
+
+    public function test_failed_enrollment_preserves_pending_secret_for_retry()
+    {
+        $user = $this->createUserWithoutMfa();
+        
+        $serverSecret = app('pragmarx.google2fa')->generateSecretKey();
+
+        $response = $this->actingAs($user)
+            ->withSession(['mfa_setup_secret' => $serverSecret])
+            ->post('/admin/mfa/verify', [
+                'one_time_password' => '000000'
+            ]);
+
+        $response->assertSessionHas('mfa_setup_secret', $serverSecret);
+        
+        $user->refresh();
+        $this->assertNull($user->google2fa_secret);
+    }
+
+    public function test_limiter_is_scoped_by_both_user_and_ip()
+    {
+        $user1 = $this->createUserWithoutMfa();
+        $user2 = User::factory()->create();
+        
+        $serverSecret = app('pragmarx.google2fa')->generateSecretKey();
+
+        // Use a unique limiter route for isolation or just hit the normal route.
+        // It's the normal route we test here.
+        for ($i = 0; $i < 5; $i++) {
+            $this->actingAs($user1)
+                ->withServerVariables(['REMOTE_ADDR' => '1.1.1.1'])
+                ->withSession(['mfa_setup_secret' => $serverSecret])
+                ->post('/admin/mfa/verify', ['one_time_password' => '000000']);
+        }
+
+        // 6th attempt should be 429
+        $response1 = $this->actingAs($user1)
+            ->withServerVariables(['REMOTE_ADDR' => '1.1.1.1'])
+            ->withSession(['mfa_setup_secret' => $serverSecret])
+            ->post('/admin/mfa/verify', ['one_time_password' => '000000']);
+        $response1->assertStatus(429);
+
+        // Different user, same IP should NOT be blocked
+        $response2 = $this->actingAs($user2)
+            ->withServerVariables(['REMOTE_ADDR' => '1.1.1.1'])
+            ->withSession(['mfa_setup_secret' => $serverSecret])
+            ->post('/admin/mfa/verify', ['one_time_password' => '000000']);
+        $response2->assertStatus(302); // redirect back with error
+
+        // Same user, different IP should NOT be blocked
+        $response3 = $this->actingAs($user1)
+            ->withServerVariables(['REMOTE_ADDR' => '2.2.2.2'])
+            ->withSession(['mfa_setup_secret' => $serverSecret])
+            ->post('/admin/mfa/verify', ['one_time_password' => '000000']);
+        $response3->assertStatus(302);
     }
 
     public function test_mfa_secret_is_encrypted_at_rest()
