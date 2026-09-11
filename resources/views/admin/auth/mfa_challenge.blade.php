@@ -30,9 +30,13 @@
             <button type="submit" class="btn">Verifikasi</button>
         </form>
 
+        <div style="margin-top: 15px;">
+            <a href="{{ route('admin.mfa.recovery') }}" style="color: #3b82f6; text-decoration: none; font-size: 14px;">Gunakan kode pemulihan</a>
+        </div>
+
         <form action="{{ route('admin.mfa.cancel') }}" method="POST" style="margin-top: 10px;">
             @csrf
-            <button type="submit" style="background: none; border: none; color: #ef4444; cursor: pointer; text-decoration: underline;">Batal & Kembali ke Login</button>
+            <button type="submit" style="background: none; border: none; color: #ef4444; cursor: pointer; text-decoration: underline; font-size: 14px;">Batal & Kembali ke Login</button>
         </form>
     </div>
 </body>

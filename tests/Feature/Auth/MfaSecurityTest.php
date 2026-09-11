@@ -210,7 +210,7 @@ class MfaSecurityTest extends TestCase
                 'one_time_password' => $validOtp
             ]);
 
-        $response->assertRedirect(route('admin.dashboard'));
+        $response->assertRedirect(route('admin.mfa.recovery.display'));
 
         $user->refresh();
         $this->assertEquals($serverSecret, $user->google2fa_secret);
@@ -532,7 +532,7 @@ class MfaSecurityTest extends TestCase
             'one_time_password' => $validOtp
         ]);
 
-        $verifyResponse->assertRedirect(route('admin.dashboard'));
+        $verifyResponse->assertRedirect(route('admin.mfa.recovery.display'));
         $this->assertTrue(\Illuminate\Support\Facades\Auth::check());
         $this->assertEquals($user->id, \Illuminate\Support\Facades\Auth::id());
 

@@ -7,9 +7,19 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use App\Models\User;
+use App\Services\MfaAuthenticationService;
+use App\Services\MfaRecoveryCodeService;
 
 class MfaController extends Controller
 {
+    protected MfaAuthenticationService $authService;
+    protected MfaRecoveryCodeService $recoveryService;
+
+    public function __construct(MfaAuthenticationService $authService, MfaRecoveryCodeService $recoveryService)
+    {
+        $this->authService = $authService;
+        $this->recoveryService = $recoveryService;
+    }
     protected function resolvePendingUser(Request $request)
     {
         if (Auth::check()) {
@@ -103,34 +113,22 @@ class MfaController extends Controller
 
         if ($valid) {
             DB::transaction(function () use ($user, $secret) {
-                // Lock the user row for update to prevent race conditions on session version
                 $lockedUser = User::where('id', $user->id)->lockForUpdate()->first();
-                $lockedUser->google2fa_secret = $secret;
-                $lockedUser->auth_session_version += 1;
-                $lockedUser->save();
-
-                // Update the local object so we have the new version
-                $user->auth_session_version = $lockedUser->auth_session_version;
+                if ($lockedUser) {
+                    $lockedUser->google2fa_secret = $secret;
+                    $lockedUser->save();
+                    $user->google2fa_secret = $lockedUser->google2fa_secret;
+                }
             });
 
-            Auth::login($user, session('mfa_pending_remember', false));
+            $this->authService->completeAuthentication($user, 'setup', session('mfa_pending_remember', false));
 
-            $this->clearPendingState();
+            $codes = $this->recoveryService->generateForUser($user);
+            session()->flash('recovery_codes', $codes);
+            session()->flash('recovery_codes_generated', true);
+            session()->flash('recovery_codes_user_id', $user->id);
 
-            session([
-                'mfa_verified' => true,
-                'mfa_verified_user_id' => $user->id,
-                'mfa_verified_at' => now(),
-                'auth_session_version' => $user->auth_session_version,
-            ]);
-
-            \App\Models\LogSistem::catat('LOGIN', 'Auth', "User berhasil login dan setup MFA");
-
-            $request->session()->regenerate();
-
-            $intended = session()->pull('mfa_intended_url', route('admin.dashboard'));
-
-            return redirect()->to($intended)->with('success', 'MFA Berhasil diaktifkan!');
+            return redirect()->route('admin.mfa.recovery.display');
         }
 
         return back()->withErrors(['one_time_password' => 'Kode OTP salah. Silakan coba lagi.']);
@@ -180,36 +178,99 @@ class MfaController extends Controller
         }
 
         if ($valid) {
-            DB::transaction(function () use ($user) {
-                // Lock the user row for update to prevent race conditions on session version
-                $lockedUser = User::where('id', $user->id)->lockForUpdate()->first();
-                $lockedUser->auth_session_version += 1;
-                $lockedUser->save();
-
-                // Update the local object so we have the new version
-                $user->auth_session_version = $lockedUser->auth_session_version;
-            });
-
-            Auth::login($user, session('mfa_pending_remember', false));
-
-            $this->clearPendingState();
-
-            session([
-                'mfa_verified' => true,
-                'mfa_verified_user_id' => $user->id,
-                'mfa_verified_at' => now(),
-                'auth_session_version' => $user->auth_session_version,
-            ]);
-
-            \App\Models\LogSistem::catat('LOGIN', 'Auth', "User berhasil login via MFA");
-
-            $request->session()->regenerate();
-
+            $this->authService->completeAuthentication($user, 'totp', session('mfa_pending_remember', false));
             $intended = session()->pull('mfa_intended_url', route('admin.dashboard'));
-
             return redirect()->to($intended)->with('success', 'Verifikasi berhasil!');
         }
 
         return back()->withErrors(['one_time_password' => 'Kode OTP salah. Silakan coba lagi.']);
+    }
+
+    public function recoveryDisplay(Request $request)
+    {
+        if (!session('recovery_codes_generated') || !session()->has('recovery_codes')) {
+            return redirect()->route('admin.dashboard')->with('warning', 'Kode pemulihan tidak tersedia atau sudah ditampilkan sebelumnya.');
+        }
+
+        if (session('recovery_codes_user_id') !== Auth::id()) {
+            return redirect()->route('admin.dashboard')->with('error', 'Akses ditolak.');
+        }
+
+        $codes = session()->pull('recovery_codes');
+        session()->forget(['recovery_codes_generated', 'recovery_codes_user_id']);
+
+        return response()->view('admin.auth.mfa_recovery_display', compact('codes'))
+            ->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+    }
+
+    public function recovery(Request $request)
+    {
+        $user = $this->resolvePendingUser($request);
+        if (!$user) {
+            return $request->expectsJson() || $request->is('api/*')
+                ? response()->json(['error' => 'Sesi tidak valid'], 401)
+                : redirect()->route('admin.login')->withErrors(['login_id' => 'Sesi login tidak valid atau telah kedaluwarsa.']);
+        }
+
+        return view('admin.auth.mfa_recovery');
+    }
+
+    public function verifyRecovery(Request $request)
+    {
+        $request->validate([
+            'recovery_code' => 'required|string',
+        ]);
+
+        $user = $this->resolvePendingUser($request);
+        if (!$user) {
+            return $request->expectsJson() || $request->is('api/*')
+                ? response()->json(['error' => 'Sesi tidak valid'], 401)
+                : redirect()->route('admin.login')->withErrors(['login_id' => 'Sesi login tidak valid atau telah kedaluwarsa.']);
+        }
+
+        $success = $this->authService->completeAuthentication($user, 'recovery', session('mfa_pending_remember', false), function ($lockedUser) use ($request) {
+            return $this->recoveryService->verifyAndConsume($lockedUser, $request->recovery_code);
+        });
+
+        if ($success) {
+            $intended = session()->pull('mfa_intended_url', route('admin.dashboard'));
+            return redirect()->to($intended)->with('success', 'Login dengan kode pemulihan berhasil!');
+        }
+
+        return back()->withErrors(['recovery_code' => 'Kode pemulihan tidak valid atau sudah digunakan.']);
+    }
+
+    public function generateRecoveryCodes(Request $request)
+    {
+        $request->validate([
+            'current_password' => 'required|string',
+            'one_time_password' => 'required|digits:6',
+        ]);
+
+        $user = Auth::user();
+
+        if (!\Illuminate\Support\Facades\Hash::check($request->current_password, $user->password)) {
+            return back()->withErrors(['current_password' => 'Kata sandi saat ini salah.']);
+        }
+
+        $google2fa = app('pragmarx.google2fa');
+        try {
+            $valid = $google2fa->verifyKey($user->google2fa_secret, $request->one_time_password);
+        } catch (\Exception $e) {
+            $valid = false;
+        }
+
+        if (!$valid) {
+            return back()->withErrors(['one_time_password' => 'Kode OTP salah. Silakan coba lagi.']);
+        }
+
+        $codes = $this->recoveryService->generateForUser($user);
+        session()->flash('recovery_codes', $codes);
+        session()->flash('recovery_codes_generated', true);
+        session()->flash('recovery_codes_user_id', $user->id);
+
+        \App\Models\LogSistem::catat('MFA_RECOVERY_CODES_REGENERATED', 'Auth', "User {$user->username} meregenerasi kode pemulihan MFA.");
+
+        return redirect()->route('admin.mfa.recovery.display');
     }
 }

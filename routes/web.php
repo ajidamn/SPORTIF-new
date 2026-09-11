@@ -32,6 +32,10 @@ Route::post('/admin/mfa/verify', [\App\Http\Controllers\Web\MfaController::class
 Route::get('/admin/mfa/challenge', [\App\Http\Controllers\Web\MfaController::class, 'challenge'])->name('admin.mfa.challenge');
 Route::post('/admin/mfa/challenge', [\App\Http\Controllers\Web\MfaController::class, 'verifyChallenge'])->name('admin.mfa.challenge.verify')->middleware(['throttle:mfa-verification']);
 Route::post('/admin/mfa/cancel', [\App\Http\Controllers\Web\AdminAuthController::class, 'cancelMfa'])->name('admin.mfa.cancel');
+Route::get('/admin/mfa/recovery', [\App\Http\Controllers\Web\MfaController::class, 'recovery'])->name('admin.mfa.recovery');
+Route::post('/admin/mfa/recovery', [\App\Http\Controllers\Web\MfaController::class, 'verifyRecovery'])->name('admin.mfa.recovery.verify')->middleware(['throttle:mfa-recovery-verification']);
+Route::get('/admin/mfa/recovery/display', [\App\Http\Controllers\Web\MfaController::class, 'recoveryDisplay'])->name('admin.mfa.recovery.display')->middleware(['auth']);
+Route::post('/admin/mfa/recovery/generate', [\App\Http\Controllers\Web\MfaController::class, 'generateRecoveryCodes'])->name('admin.mfa.recovery.generate')->middleware(['auth', 'throttle:mfa-recovery-verification']);
 
 // ── Admin Panel (Authenticated) ────────────────────────────
 Route::prefix('admin')->name('admin.')->middleware(['auth'])->group(function () {

@@ -30,6 +30,11 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(5)->by($userKey . '|' . $request->ip());
         });
 
+        RateLimiter::for('mfa-recovery-verification', function (Request $request) {
+            $userKey = $request->user()?->getAuthIdentifier() ?? session('mfa_pending_user_id') ?? 'guest';
+            return Limit::perMinute(5)->by($userKey . '|' . $request->ip());
+        });
+
         Event::listen(function (NotificationSent $event) {
             $notification = $event->notification;
             $notifiable = $event->notifiable;

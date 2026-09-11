@@ -30,7 +30,7 @@ class LogSistem extends Model
     {
         if (!$data) return $data;
 
-        $sensitiveKeys = ['nik', 'telp', 'no_telp', 'gol_darah', 'password', 'email', 'google2fa_secret', 'secret', 'one_time_password'];
+        $sensitiveKeys = ['nik', 'telp', 'no_telp', 'gol_darah', 'password', 'email', 'google2fa_secret', 'secret', 'one_time_password', 'recovery_code', 'recovery_codes', 'code_hash', 'current_password'];
         
         foreach ($data as $key => $value) {
             if (in_array($key, $sensitiveKeys) && !empty($value)) {
