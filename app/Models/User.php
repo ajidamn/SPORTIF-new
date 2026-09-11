@@ -17,7 +17,7 @@ class User extends Authenticatable
         'name', 'username', 'email', 'password', 'kab_kota_id', 'cabor_id', 'jenis_id', 'is_active',
     ];
 
-    protected $hidden = ['password', 'remember_token', 'google2fa_secret'];
+    protected $hidden = ['password', 'remember_token', 'google2fa_secret', 'auth_session_version'];
 
     protected function casts(): array
     {
@@ -26,6 +26,7 @@ class User extends Authenticatable
             'password' => 'hashed',
             'is_active' => 'boolean',
             'google2fa_secret' => 'encrypted',
+            'auth_session_version' => 'integer',
         ];
     }
 

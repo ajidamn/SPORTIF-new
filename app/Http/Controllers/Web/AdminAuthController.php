@@ -39,7 +39,7 @@ class AdminAuthController extends Controller
 
         if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
             $seconds = RateLimiter::availableIn($throttleKey);
-            
+
             // Kirim notifikasi peringatan keamanan
             $superAdmins = User::role('SuperAdmin')->get();
             Notification::send($superAdmins, new SecurityAlertNotification("Percobaan masuk mencurigakan terdeteksi (Gagal 5x). {$fieldType}: {$loginId}, IP: {$request->ip()}"));
@@ -49,16 +49,33 @@ class AdminAuthController extends Controller
             ]);
         }
 
-        if (Auth::attempt($credentials, $request->boolean('remember'))) {
-            RateLimiter::clear($throttleKey);
-            $request->session()->regenerate();
-            
-            // R8: Single-Session Enforcement
-            Auth::logoutOtherDevices($request->password);
-            
-            \App\Models\LogSistem::catat('LOGIN', 'Auth', "User berhasil login via {$fieldType}");
+        $user = User::where($fieldType, $loginId)->first();
 
-            return redirect()->intended(route('admin.dashboard'));
+        if ($user && Hash::check($request->password, $user->password)) {
+            if (!$user->is_active) {
+                return back()->withErrors(['login_id' => 'Akun Anda tidak aktif.'])->onlyInput('login_id');
+            }
+
+            // Do not clear the rate limiter yet; wait until MFA succeeds.
+
+            $intended = session()->pull('url.intended', route('admin.dashboard'));
+
+            session()->forget(['mfa_verified', 'mfa_verified_user_id', 'mfa_verified_at', 'mfa_setup_secret']);
+
+            session([
+                'mfa_pending_user_id' => $user->id,
+                'mfa_pending_at' => now()->timestamp,
+                'mfa_pending_remember' => $request->boolean('remember'),
+                'mfa_intended_url' => $intended,
+            ]);
+
+            $request->session()->regenerate();
+
+            if ($user->google2fa_secret) {
+                return redirect()->route('admin.mfa.challenge');
+            } else {
+                return redirect()->route('admin.mfa.setup');
+            }
         }
 
         RateLimiter::hit($throttleKey, 60);
@@ -71,10 +88,31 @@ class AdminAuthController extends Controller
         if (Auth::check()) {
             \App\Models\LogSistem::catat('LOGOUT', 'Auth', "User berhasil logout");
         }
-        
+
+        session()->forget(['mfa_verified', 'mfa_verified_user_id', 'mfa_verified_at', 'mfa_intended_url', 'mfa_setup_secret']);
         Auth::logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+        return redirect()->route('admin.login');
+    }
+
+    public function cancelMfa(Request $request)
+    {
+        session()->forget([
+            'mfa_pending_user_id',
+            'mfa_pending_at',
+            'mfa_pending_remember',
+            'mfa_intended_url',
+            'mfa_setup_secret'
+        ]);
+
+        if (Auth::check()) {
+            Auth::logout();
+        }
+
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
         return redirect()->route('admin.login');
     }
 

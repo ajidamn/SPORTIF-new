@@ -36,9 +36,9 @@
             <button type="submit" class="btn">Verifikasi & Aktifkan</button>
         </form>
 
-        <form action="{{ route('admin.logout') }}" method="POST" style="margin-top: 10px;">
+        <form action="{{ route('admin.mfa.cancel') }}" method="POST" style="margin-top: 10px;">
             @csrf
-            <button type="submit" style="background: none; border: none; color: #ef4444; cursor: pointer; text-decoration: underline;">Batal & Logout</button>
+            <button type="submit" style="background: none; border: none; color: #ef4444; cursor: pointer; text-decoration: underline;">Batal & Kembali ke Login</button>
         </form>
     </div>
 </body>

@@ -27,8 +27,11 @@ Route::post('/admin/logout', [AdminAuthController::class, 'logout'])->name('admi
 Route::post('/admin/forgot-password', [AdminAuthController::class, 'submitForgotPassword'])->name('admin.forgot-password');
 
 // ── Admin MFA ──────────────────────────────────────────────
-Route::get('/admin/mfa/setup', [\App\Http\Controllers\Web\MfaController::class, 'setup'])->name('admin.mfa.setup')->middleware('auth');
-Route::post('/admin/mfa/verify', [\App\Http\Controllers\Web\MfaController::class, 'verifySetup'])->name('admin.mfa.verify')->middleware(['auth', 'throttle:mfa-verification']);
+Route::get('/admin/mfa/setup', [\App\Http\Controllers\Web\MfaController::class, 'setup'])->name('admin.mfa.setup');
+Route::post('/admin/mfa/verify', [\App\Http\Controllers\Web\MfaController::class, 'verifySetup'])->name('admin.mfa.verify')->middleware(['throttle:mfa-verification']);
+Route::get('/admin/mfa/challenge', [\App\Http\Controllers\Web\MfaController::class, 'challenge'])->name('admin.mfa.challenge');
+Route::post('/admin/mfa/challenge', [\App\Http\Controllers\Web\MfaController::class, 'verifyChallenge'])->name('admin.mfa.challenge.verify')->middleware(['throttle:mfa-verification']);
+Route::post('/admin/mfa/cancel', [\App\Http\Controllers\Web\AdminAuthController::class, 'cancelMfa'])->name('admin.mfa.cancel');
 
 // ── Admin Panel (Authenticated) ────────────────────────────
 Route::prefix('admin')->name('admin.')->middleware(['auth'])->group(function () {

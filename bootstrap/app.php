@@ -33,6 +33,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'role'     => \Spatie\Permission\Middleware\RoleMiddleware::class,
             'readonly' => \App\Http\Middleware\CheckReadOnly::class,
             'log-sensitive' => \App\Http\Middleware\LogSensitiveAccess::class,
+            'mfa'      => \App\Http\Middleware\RequireMfa::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

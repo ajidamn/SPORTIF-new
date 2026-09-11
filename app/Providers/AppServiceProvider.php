@@ -26,7 +26,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         RateLimiter::for('mfa-verification', function (Request $request) {
-            $userKey = $request->user()?->getAuthIdentifier() ?? 'guest';
+            $userKey = $request->user()?->getAuthIdentifier() ?? session('mfa_pending_user_id') ?? 'guest';
             return Limit::perMinute(5)->by($userKey . '|' . $request->ip());
         });
 
