@@ -28,14 +28,15 @@ class MfaController extends Controller
 
         $pendingUserId = session('mfa_pending_user_id');
         $pendingAt = session('mfa_pending_at');
+        $pendingVersion = session('mfa_pending_session_version');
 
-        if (!$pendingUserId || !$pendingAt || now()->timestamp - $pendingAt > 300) {
+        if (!$pendingUserId || !$pendingAt || now()->timestamp - $pendingAt > 300 || $pendingVersion === null) {
             $this->clearPendingState();
             return null;
         }
 
         $user = User::find($pendingUserId);
-        if (!$user || !$user->is_active) {
+        if (!$user || !$user->is_active || (int)$user->auth_session_version !== (int)$pendingVersion) {
             $this->clearPendingState();
             return null;
         }
@@ -50,7 +51,8 @@ class MfaController extends Controller
             'mfa_pending_at',
             'mfa_pending_remember',
             'mfa_intended_url',
-            'mfa_setup_secret'
+            'mfa_setup_secret',
+            'mfa_pending_session_version'
         ]);
     }
 
@@ -112,16 +114,14 @@ class MfaController extends Controller
         }
 
         if ($valid) {
-            DB::transaction(function () use ($user, $secret) {
-                $lockedUser = User::where('id', $user->id)->lockForUpdate()->first();
-                if ($lockedUser) {
-                    $lockedUser->google2fa_secret = $secret;
-                    $lockedUser->save();
-                    $user->google2fa_secret = $lockedUser->google2fa_secret;
-                }
-            });
+            $success = $this->authService->completeAuthentication($user, 'setup', session('mfa_pending_remember', false), function ($lockedUser) use ($secret) {
+                $lockedUser->google2fa_secret = $secret;
+                $lockedUser->save();
+            }, session('mfa_pending_session_version'));
 
-            $this->authService->completeAuthentication($user, 'setup', session('mfa_pending_remember', false));
+            if (!$success) {
+                return back()->withErrors(['one_time_password' => 'Sesi tidak valid atau telah diganti. Silakan login kembali.']);
+            }
 
             $codes = $this->recoveryService->generateForUser($user);
             session()->flash('recovery_codes', $codes);
@@ -178,7 +178,10 @@ class MfaController extends Controller
         }
 
         if ($valid) {
-            $this->authService->completeAuthentication($user, 'totp', session('mfa_pending_remember', false));
+            $success = $this->authService->completeAuthentication($user, 'totp', session('mfa_pending_remember', false), null, session('mfa_pending_session_version'));
+            if (!$success) {
+                return back()->withErrors(['one_time_password' => 'Sesi tidak valid atau telah diganti. Silakan login kembali.']);
+            }
             $intended = session()->pull('mfa_intended_url', route('admin.dashboard'));
             return redirect()->to($intended)->with('success', 'Verifikasi berhasil!');
         }
@@ -230,7 +233,7 @@ class MfaController extends Controller
 
         $success = $this->authService->completeAuthentication($user, 'recovery', session('mfa_pending_remember', false), function ($lockedUser) use ($request) {
             return $this->recoveryService->verifyAndConsume($lockedUser, $request->recovery_code);
-        });
+        }, session('mfa_pending_session_version'));
 
         if ($success) {
             $intended = session()->pull('mfa_intended_url', route('admin.dashboard'));

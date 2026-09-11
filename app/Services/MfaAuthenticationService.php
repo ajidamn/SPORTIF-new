@@ -8,16 +8,20 @@ use Illuminate\Support\Facades\DB;
 
 class MfaAuthenticationService
 {
-    public function completeAuthentication(User $user, string $methodLabel, bool $remember = false, \Closure $transactionCallback = null): bool
+    public function completeAuthentication(User $user, string $methodLabel, bool $remember = false, \Closure $transactionCallback = null, int $expectedPendingVersion = null): bool
     {
         if (!$user->is_active) {
             return false;
         }
 
-        $success = DB::transaction(function () use ($user, $transactionCallback) {
+        $success = DB::transaction(function () use ($user, $transactionCallback, $expectedPendingVersion) {
             $lockedUser = User::where('id', $user->id)->lockForUpdate()->first();
 
             if (!$lockedUser) {
+                return false;
+            }
+
+            if ($expectedPendingVersion !== null && (int)$lockedUser->auth_session_version !== $expectedPendingVersion) {
                 return false;
             }
 

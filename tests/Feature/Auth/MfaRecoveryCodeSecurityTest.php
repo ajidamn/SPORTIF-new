@@ -148,6 +148,7 @@ class MfaRecoveryCodeSecurityTest extends TestCase
     public function test_refreshing_display_page_cannot_reveal_codes_again()
     {
         $user = User::factory()->create();
+        $user->refresh();
         $this->actingAs($user);
         $secret = app('pragmarx.google2fa')->generateSecretKey();
         $this->withSession(['mfa_setup_secret' => $secret]);
@@ -160,6 +161,9 @@ class MfaRecoveryCodeSecurityTest extends TestCase
         if (!$redirectUrl) $this->fail('Did not redirect after MFA setup');
 
         $codes = session('recovery_codes');
+        $user->refresh();
+        $this->actingAs($user)->withSession(['mfa_verified' => true, 'mfa_verified_user_id' => $user->id, 'auth_session_version' => $user->auth_session_version]);
+
         $this->get($redirectUrl)->assertSee($codes[0]); // Check actual code
 
         // Refresh

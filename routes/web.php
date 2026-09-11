@@ -110,4 +110,9 @@ Route::prefix('admin')->name('admin.')->middleware(['auth'])->group(function () 
         Route::post('/{ticket}/close', [\App\Http\Controllers\Web\TicketController::class, 'close'])->name('close');
         Route::get('/{ticket}/messages', [\App\Http\Controllers\Web\TicketController::class, 'fetchMessages'])->name('messages');
     });
+
+    // Admin MFA Reset (SuperAdmin Only)
+    Route::post('/users/{user}/mfa-reset', [\App\Http\Controllers\Web\AdminUserSecurityController::class, 'resetMfa'])
+        ->name('users.mfa.reset')
+        ->middleware(['role:SuperAdmin', 'throttle:mfa-admin-reset']);
 });

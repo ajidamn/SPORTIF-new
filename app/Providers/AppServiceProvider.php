@@ -35,6 +35,10 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(5)->by($userKey . '|' . $request->ip());
         });
 
+        RateLimiter::for('mfa-admin-reset', function (Request $request) {
+            return Limit::perMinute(5)->by($request->user()?->getAuthIdentifier() . '|' . $request->ip());
+        });
+
         Event::listen(function (NotificationSent $event) {
             $notification = $event->notification;
             $notifiable = $event->notifiable;

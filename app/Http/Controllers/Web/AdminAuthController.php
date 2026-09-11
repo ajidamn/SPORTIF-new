@@ -67,6 +67,7 @@ class AdminAuthController extends Controller
                 'mfa_pending_at' => now()->timestamp,
                 'mfa_pending_remember' => $request->boolean('remember'),
                 'mfa_intended_url' => $intended,
+                'mfa_pending_session_version' => $user->auth_session_version,
             ]);
 
             $request->session()->regenerate();

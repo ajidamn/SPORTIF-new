@@ -55,7 +55,7 @@
                 </div>
                 @endif
             </div>
-            
+
             @if(auth()->user()->hasRole('SuperAdmin') && $ticket->status !== 'closed')
             <div class="card-footer bg-white border-top p-4 text-end">
                 <form action="{{ route('admin.aduan.close', $ticket->id) }}" method="POST" onsubmit="return confirm('Apakah Anda yakin masalah ini sudah selesai dan ingin menutup tiket?')">
@@ -65,6 +65,50 @@
             </div>
             @endif
         </div>
+
+        @if(auth()->user()->hasRole('SuperAdmin') && $ticket->user_id !== auth()->id())
+        <div class="card border-danger shadow-sm rounded-4 mt-4">
+            <div class="card-header bg-danger text-white border-bottom p-3">
+                <h6 class="fw-bold mb-0"><i class="bi bi-shield-lock-fill me-2"></i>Tindakan Keamanan Kritis</h6>
+            </div>
+            <div class="card-body p-4 bg-light">
+                <p class="small text-muted mb-3">Gunakan form ini HANYA jika Anda telah memverifikasi identitas pengguna melalui saluran di luar sistem secara langsung.</p>
+
+                <form action="{{ route('admin.users.mfa.reset', $ticket->user_id) }}" method="POST">
+                    @csrf
+                    <input type="hidden" name="ticket_id" value="{{ $ticket->id }}">
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Alasan Reset</label>
+                        <textarea name="alasan" class="form-control" rows="2" placeholder="Sebutkan alasan detail reset..." required></textarea>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Password Anda (SuperAdmin)</label>
+                        <input type="password" name="current_password" class="form-control" required>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Kode OTP Anda (SuperAdmin)</label>
+                        <input type="text" name="one_time_password" class="form-control" inputmode="numeric" pattern="[0-9]{6}" required>
+                    </div>
+
+                    <div class="form-check mb-3">
+                        <input class="form-check-input" type="checkbox" name="identity_verified" value="1" id="identityVerified" required>
+                        <label class="form-check-label small text-danger" for="identityVerified">
+                            Saya telah memverifikasi identitas pemilik akun secara independen.
+                        </label>
+                    </div>
+
+                    <div class="text-end">
+                        <button type="submit" class="btn btn-danger" onclick="return confirm('Apakah Anda benar-benar yakin ingin mereset MFA untuk akun ini?')">
+                            <i class="bi bi-exclamation-triangle-fill me-1"></i>Eksekusi Reset MFA
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        @endif
     </div>
 
     <!-- Kolom Kanan: Thread/Diskusi -->
@@ -73,7 +117,7 @@
             <div class="card-header bg-white border-bottom p-4">
                 <h6 class="fw-bold mb-0"><i class="bi bi-chat-dots-fill text-primary me-2"></i>Ruang Diskusi & Penanganan</h6>
             </div>
-            
+
             <div class="card-body p-4 overflow-auto" id="chatContainer" style="max-height: 600px; background-color: #f8fafc;">
                 @if(session('success'))
                     <div class="alert alert-success py-2 px-3 small">{{ session('success') }}</div>
@@ -142,7 +186,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const chatContainer = document.getElementById('chatContainer');
-    
+
     // Auto-scroll to bottom on load
     if (chatContainer) {
         chatContainer.scrollTop = chatContainer.scrollHeight;
@@ -153,7 +197,7 @@ document.addEventListener('DOMContentLoaded', function() {
     let lastReplyId = {{ $ticket->replies->last()->id ?? 0 }};
     const ticketId = {{ $ticket->id }};
     const authUserId = {{ auth()->id() }};
-    
+
     // Fungsi memuat pesan baru
     function fetchNewMessages() {
         fetch(`/admin/aduan/${ticketId}/messages?last_id=${lastReplyId}`)
@@ -161,7 +205,7 @@ document.addEventListener('DOMContentLoaded', function() {
             .then(data => {
                 if (data.replies && data.replies.length > 0) {
                     let hasNew = false;
-                    
+
                     data.replies.forEach(reply => {
                         // Perbarui ID terakhir
                         if (reply.id > lastReplyId) {
@@ -178,7 +222,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             const avatarColor = reply.is_superadmin ? 'bg-danger' : 'bg-primary';
                             const nameColor = reply.is_superadmin ? 'text-danger' : 'text-dark';
                             const bubbleClass = isOwn ? 'bg-primary text-white' : 'bg-white border text-dark';
-                            
+
                             let lampiranHtml = '';
                             if (reply.lampiran) {
                                 const hrClass = isOwn ? 'border-light opacity-25' : 'border-secondary opacity-25';
@@ -208,7 +252,7 @@ document.addEventListener('DOMContentLoaded', function() {
                                 </div>
                             </div>
                             `;
-                            
+
                             chatContainer.insertAdjacentHTML('beforeend', html);
                         }
                     });
@@ -218,7 +262,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         chatContainer.scrollTop = chatContainer.scrollHeight;
                     }
                 }
-                
+
                 // Jika status tiket ditutup oleh pihak lain
                 if (data.status === 'closed') {
                     location.reload(); // Reload untuk me-render UI tiket tertutup
@@ -236,7 +280,7 @@ document.addEventListener('DOMContentLoaded', function() {
             .listen('NewTicketReply', (e) => {
                 // Jangan append pesan dua kali untuk pengirim
                 if (e.replyData.user_id === authUserId) return;
-                
+
                 // Update lastReplyId agar fetch berikutnya (jika ada) terhindar duplikasi
                 if (e.replyData.id > lastReplyId) {
                     lastReplyId = e.replyData.id;
@@ -252,7 +296,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 const avatarColor = e.replyData.is_superadmin ? 'bg-danger' : 'bg-primary';
                 const nameColor = e.replyData.is_superadmin ? 'text-danger' : 'text-dark';
                 const bubbleClass = isOwn ? 'bg-primary text-white' : 'bg-white border text-dark';
-                
+
                 let lampiranHtml = '';
                 if (e.replyData.lampiran) {
                     const hrClass = isOwn ? 'border-light opacity-25' : 'border-secondary opacity-25';
@@ -282,7 +326,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     </div>
                 </div>
                 `;
-                
+
                 chatContainer.insertAdjacentHTML('beforeend', html);
                 chatContainer.scrollTop = chatContainer.scrollHeight;
             })
@@ -298,14 +342,14 @@ document.addEventListener('DOMContentLoaded', function() {
     if (replyForm) {
         replyForm.addEventListener('submit', function(e) {
             e.preventDefault();
-            
+
             const submitBtn = replyForm.querySelector('button[type="submit"]');
             const originalBtnHtml = submitBtn.innerHTML;
             submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
             submitBtn.disabled = true;
 
             const formData = new FormData(replyForm);
-            
+
             fetch(replyForm.action, {
                 method: 'POST',
                 headers: {

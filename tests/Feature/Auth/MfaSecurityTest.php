@@ -19,14 +19,16 @@ class MfaSecurityTest extends TestCase
         }
 
         $user = User::factory()->create();
-
         $user->forceFill(['google2fa_secret' => $secret])->save();
+        $user->refresh();
         return $user;
     }
 
     protected function createUserWithoutMfa(): User
     {
-        return User::factory()->create();
+        $user = User::factory()->create();
+        $user->refresh();
+        return $user;
     }
 
     public function test_google2fa_secret_is_not_exposed_in_user_serialization()
@@ -71,6 +73,7 @@ class MfaSecurityTest extends TestCase
         $postResponse = $this->withSession([
                 'mfa_pending_user_id' => $user->id,
                 'mfa_pending_at' => now()->timestamp,
+                'mfa_pending_session_version' => $user->auth_session_version,
             ])
              ->post('/admin/mfa/challenge', [
                  'one_time_password' => $validOtp
@@ -112,6 +115,7 @@ class MfaSecurityTest extends TestCase
         $postResponse = $this->withSession([
                 'mfa_pending_user_id' => $user->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
             ])
              ->post('/admin/mfa/challenge', [
                  'one_time_password' => $invalidOtp
@@ -125,6 +129,7 @@ class MfaSecurityTest extends TestCase
         $this->withSession([
             'mfa_pending_user_id' => $user->id,
             'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
         ])->get('/admin/mfa/challenge')->assertOk();
     }
 
@@ -137,6 +142,7 @@ class MfaSecurityTest extends TestCase
             $response = $this->withSession([
                 'mfa_pending_user_id' => $user->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
             ])->post('/admin/mfa/challenge', [
                 'one_time_password' => $invalidOtp
             ]);
@@ -160,6 +166,7 @@ class MfaSecurityTest extends TestCase
             $response = $this->withSession([
                 'mfa_pending_user_id' => $user->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
                 'mfa_setup_secret' => $validSecretFormat
             ])->post(route('admin.mfa.verify'), [
                      'one_time_password' => $invalidOtp
@@ -181,6 +188,7 @@ class MfaSecurityTest extends TestCase
         $response = $this->withSession([
                 'mfa_pending_user_id' => $user->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
                 'mfa_setup_secret' => $serverSecret
             ])
             ->post('/admin/mfa/verify', [
@@ -204,6 +212,7 @@ class MfaSecurityTest extends TestCase
         $response = $this->withSession([
                 'mfa_pending_user_id' => $user->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
                 'mfa_setup_secret' => $serverSecret
             ])
             ->post('/admin/mfa/verify', [
@@ -229,6 +238,7 @@ class MfaSecurityTest extends TestCase
         $response = $this->withSession([
                 'mfa_pending_user_id' => $user->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
                 'mfa_setup_secret' => $serverSecret
             ])
             ->post('/admin/mfa/verify', [
@@ -247,6 +257,7 @@ class MfaSecurityTest extends TestCase
         $response = $this->withSession([
                 'mfa_pending_user_id' => $user->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
                 'mfa_setup_secret' => $serverSecret
             ])
             ->post('/admin/mfa/verify', [
@@ -273,6 +284,7 @@ class MfaSecurityTest extends TestCase
                 ->withSession([
                     'mfa_pending_user_id' => $user1->id,
                     'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user1->auth_session_version,
                     'mfa_setup_secret' => $serverSecret
                 ])
                 ->post('/admin/mfa/verify', ['one_time_password' => '000000']);
@@ -283,6 +295,7 @@ class MfaSecurityTest extends TestCase
             ->withSession([
                 'mfa_pending_user_id' => $user1->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user1->auth_session_version,
                 'mfa_setup_secret' => $serverSecret
             ])
             ->post('/admin/mfa/verify', ['one_time_password' => '000000']);
@@ -293,6 +306,7 @@ class MfaSecurityTest extends TestCase
             ->withSession([
                 'mfa_pending_user_id' => $user2->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user2->auth_session_version,
                 'mfa_setup_secret' => $serverSecret
             ])
             ->post('/admin/mfa/verify', ['one_time_password' => '000000']);
@@ -303,6 +317,7 @@ class MfaSecurityTest extends TestCase
             ->withSession([
                 'mfa_pending_user_id' => $user1->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user1->auth_session_version,
                 'mfa_setup_secret' => $serverSecret
             ])
             ->post('/admin/mfa/verify', ['one_time_password' => '000000']);
@@ -407,6 +422,7 @@ class MfaSecurityTest extends TestCase
         $response = $this->withSession([
                 'mfa_pending_user_id' => $user->id,
                 'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
             ])
             ->post(route('admin.mfa.cancel'));
 
@@ -446,12 +462,14 @@ class MfaSecurityTest extends TestCase
         $this->withSession([
             'mfa_pending_user_id' => $user->id,
             'mfa_pending_at' => now()->subSeconds(300)->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
         ])->get('/admin/mfa/challenge')->assertOk();
 
         // Expired: 301 seconds
         $response = $this->withSession([
             'mfa_pending_user_id' => $user->id,
             'mfa_pending_at' => now()->subSeconds(301)->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
         ])->get('/admin/mfa/challenge');
 
         $response->assertRedirect('/admin/login');
@@ -471,6 +489,7 @@ class MfaSecurityTest extends TestCase
         $response = $this->withSession([
             'mfa_pending_user_id' => $user->id,
             'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
         ])->post('/admin/mfa/challenge', [
             'one_time_password' => $validOtp
         ]);
@@ -496,6 +515,7 @@ class MfaSecurityTest extends TestCase
         $response = $this->withSession([
             'mfa_pending_user_id' => $userA->id,
             'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $userA->auth_session_version,
         ])->post('/admin/mfa/challenge', [
             'id' => $userB->id,
             'user_id' => $userB->id,
@@ -618,6 +638,7 @@ class MfaSecurityTest extends TestCase
         $responseB = $this->withSession([
             'mfa_pending_user_id' => $user->id,
             'mfa_pending_at' => now()->timestamp,
+            'mfa_pending_session_version' => $user->auth_session_version,
         ])->post('/admin/mfa/challenge', [
             'one_time_password' => $validOtp
         ]);
