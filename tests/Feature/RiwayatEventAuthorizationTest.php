@@ -52,25 +52,38 @@ class RiwayatEventAuthorizationTest extends TestCase
         $kabA = KabKota::where('name', 'Kota Surabaya')->firstOrFail();
         $kabB = KabKota::where('name', 'Kota Malang')->firstOrFail();
         $jenis = Jenis::where('nama', 'Olahraga Prestasi')->firstOrFail();
-        $skala = Skala::first();
+        $skalaDaerah = Skala::where('nama', 'Daerah')->firstOrFail();
+        $skalaNasional = Skala::where('nama', 'Nasional')->firstOrFail();
         $cabor = Cabor::first();
 
         $eventDiA = Event::create([
             'nama' => 'Kejuaraan di Surabaya',
             'jenis_id' => $jenis->id,
             'kab_kota_id' => $kabA->id,
-            'skala_id' => $skala->id,
+            'skala_id' => $skalaDaerah->id,
             'penyelenggara' => 'Dispora Surabaya',
             'tanggal_mulai' => now(),
             'tanggal_selesai' => now()->addDays(2),
         ]);
 
+        // Event skala Daerah di wilayah lain: TIDAK terjangkau akun kab/kota A.
         $eventDiB = Event::create([
             'nama' => 'Kejuaraan di Malang',
             'jenis_id' => $jenis->id,
             'kab_kota_id' => $kabB->id,
-            'skala_id' => $skala->id,
+            'skala_id' => $skalaDaerah->id,
             'penyelenggara' => 'Dispora Malang',
+            'tanggal_mulai' => now(),
+            'tanggal_selesai' => now()->addDays(2),
+        ]);
+
+        // Event skala Nasional di wilayah lain: terjangkau akun kab/kota A.
+        $eventLuarTerbuka = Event::create([
+            'nama' => 'Kejurnas di Malang',
+            'jenis_id' => $jenis->id,
+            'kab_kota_id' => $kabB->id,
+            'skala_id' => $skalaNasional->id,
+            'penyelenggara' => 'Panitia Nasional',
             'tanggal_mulai' => now(),
             'tanggal_selesai' => now()->addDays(2),
         ]);
@@ -113,7 +126,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         ]);
 
         return compact(
-            'kabA', 'kabB', 'cabor', 'eventDiA', 'eventDiB',
+            'kabA', 'kabB', 'cabor', 'eventDiA', 'eventDiB', 'eventLuarTerbuka',
             'orangA', 'orangB', 'riwayatA', 'riwayatB', 'riwayatAdiEventB'
         );
     }
@@ -304,5 +317,252 @@ class RiwayatEventAuthorizationTest extends TestCase
         $ids = collect($response->json())->pluck('id')->all();
 
         $this->assertNotContains($orangBerNikB->id, $ids, 'Pencarian NIK tidak boleh membocorkan orang wilayah lain.');
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    //  B-09 — kewenangan atas Event tujuan
+    // ─────────────────────────────────────────────────────────────
+
+    public function test_create_riwayat_with_inaccessible_event_is_rejected()
+    {
+        ['kabA' => $kabA, 'orangA' => $orangA, 'eventDiB' => $eventDiB] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $response = $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [
+                ['event_id' => $eventDiB->id, 'medali' => 'emas', 'prestasi' => 'Titipan terlarang'],
+            ],
+        ]);
+
+        $response->assertStatus(403);
+
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Titipan terlarang']);
+    }
+
+    public function test_create_riwayat_with_accessible_event_in_other_region_succeeds()
+    {
+        ['kabA' => $kabA, 'orangA' => $orangA, 'eventLuarTerbuka' => $event] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $response = $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [
+                ['event_id' => $event->id, 'medali' => 'emas', 'prestasi' => 'Juara 1 Kejurnas'],
+            ],
+        ]);
+
+        $response->assertStatus(201);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'orang_id' => $orangA->id,
+            'event_id' => $event->id,
+            'prestasi' => 'Juara 1 Kejurnas',
+        ]);
+    }
+
+    public function test_create_multi_item_with_one_forbidden_event_saves_nothing()
+    {
+        [
+            'kabA' => $kabA,
+            'orangA' => $orangA,
+            'eventLuarTerbuka' => $eventSah,
+            'eventDiB' => $eventTerlarang,
+        ] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $response = $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [
+                ['event_id' => $eventSah->id, 'medali' => 'emas', 'prestasi' => 'Item sah campuran'],
+                ['event_id' => $eventTerlarang->id, 'medali' => 'perak', 'prestasi' => 'Item terlarang campuran'],
+            ],
+        ]);
+
+        $response->assertStatus(403);
+
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Item sah campuran']);
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Item terlarang campuran']);
+    }
+
+    public function test_update_moving_riwayat_to_inaccessible_event_is_rejected()
+    {
+        [
+            'kabA' => $kabA,
+            'riwayatA' => $riwayatA,
+            'eventDiA' => $eventDiA,
+            'eventDiB' => $eventDiB,
+        ] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $response = $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+            'event_id' => $eventDiB->id,
+            'medali' => 'emas',
+        ]);
+
+        $response->assertStatus(403);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'event_id' => $eventDiA->id,
+            'medali' => 'perak',
+        ]);
+    }
+
+    public function test_update_moving_riwayat_to_accessible_event_succeeds()
+    {
+        [
+            'kabA' => $kabA,
+            'riwayatA' => $riwayatA,
+            'eventLuarTerbuka' => $event,
+        ] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $response = $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+            'event_id' => $event->id,
+            'medali' => 'emas',
+        ]);
+
+        $response->assertStatus(200);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'event_id' => $event->id,
+            'medali' => 'emas',
+        ]);
+    }
+
+    public function test_update_without_event_id_keeps_existing_event()
+    {
+        [
+            'kabA' => $kabA,
+            'riwayatAdiEventB' => $riwayat,
+            'eventDiB' => $eventDiB,
+        ] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        // Event lama berada di luar jangkauan akun, tetapi tanpa perpindahan
+        // event, edit medali atas peserta sendiri tetap sah.
+        $response = $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayat->id}", [
+            'medali' => 'emas',
+        ]);
+
+        $response->assertStatus(200);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayat->id,
+            'event_id' => $eventDiB->id,
+            'medali' => 'emas',
+        ]);
+    }
+
+    public function test_admin_provinsi_can_create_riwayat_for_event_in_any_region()
+    {
+        ['orangB' => $orangB, 'eventDiB' => $eventDiB] = $this->fixture();
+
+        $adminProv = $this->createAdmin('Admin Dispora Provinsi', ['kab_kota_id' => null]);
+
+        $response = $this->actAs($adminProv)->postJson("/api/v1/orang/{$orangB->id}/riwayat", [
+            'items' => [
+                ['event_id' => $eventDiB->id, 'medali' => 'emas', 'prestasi' => 'Input provinsi'],
+            ],
+        ]);
+
+        $response->assertStatus(201);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'orang_id' => $orangB->id,
+            'event_id' => $eventDiB->id,
+            'prestasi' => 'Input provinsi',
+        ]);
+    }
+
+    public function test_kepala_dinas_kab_kota_cannot_create_riwayat()
+    {
+        [
+            'kabA' => $kabA,
+            'orangA' => $orangA,
+            'eventDiA' => $eventDiA,
+        ] = $this->fixture();
+
+        $kepalaKab = $this->createAdmin('Kepala Dinas Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $response = $this->actAs($kepalaKab)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [
+                ['event_id' => $eventDiA->id, 'medali' => 'emas', 'prestasi' => 'Input kepala dinas'],
+            ],
+        ]);
+
+        $response->assertStatus(403);
+
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Input kepala dinas']);
+    }
+
+    public function test_soft_deleted_event_is_rejected_as_new_target()
+    {
+        [
+            'kabA' => $kabA,
+            'orangA' => $orangA,
+            'riwayatA' => $riwayatA,
+            'eventDiA' => $eventDiA,
+            'eventLuarTerbuka' => $eventTerhapus,
+        ] = $this->fixture();
+
+        // Event yang sebenarnya terjangkau akun, lalu dihapus (soft delete).
+        $eventTerhapus->delete();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)
+            ->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+                'event_id' => $eventTerhapus->id,
+                'medali' => 'emas',
+            ])
+            ->assertStatus(403);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'event_id' => $eventDiA->id,
+            'medali' => 'perak',
+        ]);
+
+        $this->actAs($adminA)
+            ->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+                'items' => [
+                    ['event_id' => $eventTerhapus->id, 'medali' => 'emas', 'prestasi' => 'Tujuan terhapus'],
+                ],
+            ])
+            ->assertStatus(403);
+
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Tujuan terhapus']);
+    }
+
+    public function test_resending_same_event_id_is_not_treated_as_move()
+    {
+        [
+            'kabA' => $kabA,
+            'riwayatAdiEventB' => $riwayat,
+            'eventDiB' => $eventDiB,
+        ] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        // UI mengirim ulang event_id yang sama; event lama berada di luar
+        // jangkauan akun, tetapi riwayat tidak berpindah ke mana pun.
+        $response = $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayat->id}", [
+            'event_id' => $eventDiB->id,
+            'medali' => 'emas',
+        ]);
+
+        $response->assertStatus(200);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayat->id,
+            'event_id' => $eventDiB->id,
+            'medali' => 'emas',
+        ]);
     }
 }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Event;
 use App\Models\LogSistem;
 use App\Models\Orang;
 use App\Models\RiwayatEvent;
@@ -26,6 +27,26 @@ class RiwayatEventController extends Controller
         // participants as editable as they were before this check existed.
         if (! Orang::withTrashed()->whereKey($riwayatEvent->orang_id)->exists()) {
             abort(404);
+        }
+    }
+
+    /**
+     * Target event check for a riwayat that is created or moved by payload.
+     *
+     * The `exists:events,id` rule only proves the row is there; it says nothing
+     * about whether this account may use that event. Event is guarded by
+     * TenancyScope, so resolving the id through the model is what proves access.
+     * A soft-deleted event is never a valid new target, so the normal scope is
+     * used here — no withTrashed.
+     */
+    protected function authorizeEventAccess($eventId): void
+    {
+        if ($eventId === null) {
+            return;
+        }
+
+        if (! Event::whereKey($eventId)->exists()) {
+            abort(403, 'Unauthorized access to this event.');
         }
     }
 
@@ -61,6 +82,12 @@ class RiwayatEventController extends Controller
             'items.*.tanggal'     => 'nullable|date',
             'items.*.keterangan'  => 'nullable|string',
         ]);
+
+        // Seluruh item divalidasi sebelum mutasi: satu event terlarang
+        // membatalkan permintaan tanpa menyimpan sebagian.
+        foreach ($request->items as $item) {
+            $this->authorizeEventAccess($item['event_id'] ?? null);
+        }
 
         DB::beginTransaction();
         try {
@@ -105,6 +132,14 @@ class RiwayatEventController extends Controller
             'tanggal'    => 'nullable|date',
             'keterangan' => 'nullable|string',
         ]);
+
+        // Hanya diperiksa saat riwayat benar-benar berpindah event. Tanpa
+        // event_id, atau dengan event_id yang sama seperti nilai tersimpan,
+        // riwayat tetap pada event lama dan tidak ada pembatasan tambahan.
+        $eventTujuan = $data['event_id'] ?? null;
+        if ($eventTujuan !== null && (int) $eventTujuan !== (int) $riwayatEvent->event_id) {
+            $this->authorizeEventAccess($eventTujuan);
+        }
 
         $riwayatEvent->update($data);
         LogSistem::catat('UPDATE', 'RiwayatEvent', "Mengubah riwayat event ID {$riwayatEvent->id}");
