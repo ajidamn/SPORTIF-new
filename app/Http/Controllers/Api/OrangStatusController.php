@@ -37,6 +37,16 @@ class OrangStatusController extends Controller
             'is_active'           => 'boolean',
         ]);
 
+        $user = auth()->user();
+        if ($user) {
+            if ($user->jenis_id && $data['jenis_id'] != $user->jenis_id) {
+                abort(403, 'Unauthorized access to this jenis.');
+            }
+            if ($user->cabor_id && ($data['cabor_id'] ?? null) != $user->cabor_id) {
+                abort(403, 'Unauthorized access to this cabor.');
+            }
+        }
+
         $status = $orang->statusList()->create($data);
         LogSistem::catat('CREATE', 'OrangStatus', "Tambah status [{$status->peran?->nama}] untuk {$orang->nama}");
 
@@ -61,10 +71,29 @@ class OrangStatusController extends Controller
             'items.*.is_active'           => 'nullable|boolean',
         ]);
 
+        $user = auth()->user();
+        if ($user) {
+            foreach ($request->items as $item) {
+                if ($user->jenis_id && $item['jenis_id'] != $user->jenis_id) {
+                    abort(403, 'Unauthorized access to this jenis.');
+                }
+                if ($user->cabor_id && ($item['cabor_id'] ?? null) != $user->cabor_id) {
+                    abort(403, 'Unauthorized access to this cabor.');
+                }
+            }
+        }
+
         DB::beginTransaction();
         try {
-            // Hapus semua status lama, ganti dengan yang baru
-            $orang->statusList()->delete();
+            // Hapus status lama yang berada di bawah kewenangan user ini
+            $query = $orang->statusList();
+            if ($user && $user->jenis_id) {
+                $query->where('jenis_id', $user->jenis_id);
+            }
+            if ($user && $user->cabor_id) {
+                $query->where('cabor_id', $user->cabor_id);
+            }
+            $query->delete();
 
             $created = [];
             foreach ($request->items as $item) {
@@ -83,9 +112,12 @@ class OrangStatusController extends Controller
             return response()->json(['message' => 'Gagal: ' . $e->getMessage()], 500);
         }
 
+        $createdIds = array_map(fn($st) => $st->id, $created);
+        $savedStatuses = OrangStatus::with(['jenis', 'peran', 'cabor'])->whereIn('id', $createdIds)->get();
+
         return response()->json([
             'message' => count($created) . ' status berhasil disimpan',
-            'data'    => collect($created)->load('jenis', 'peran', 'cabor'),
+            'data'    => $savedStatuses,
         ]);
     }
 
@@ -94,6 +126,10 @@ class OrangStatusController extends Controller
      */
     public function update(Request $request, Orang $orang, OrangStatus $status)
     {
+        if ($status->orang_id !== $orang->id) {
+            abort(404);
+        }
+
         $data = $request->validate([
             'jenis_id'            => 'required|exists:jenis,id',
             'peran_id'            => 'required|exists:peran,id',
@@ -104,6 +140,16 @@ class OrangStatusController extends Controller
             'sertifikat_profesi'  => 'nullable|string|max:255',
             'is_active'           => 'boolean',
         ]);
+
+        $user = auth()->user();
+        if ($user) {
+            if ($user->jenis_id && ($status->jenis_id != $user->jenis_id || $data['jenis_id'] != $user->jenis_id)) {
+                abort(403, 'Unauthorized access to this jenis.');
+            }
+            if ($user->cabor_id && ($status->cabor_id != $user->cabor_id || ($data['cabor_id'] ?? null) != $user->cabor_id)) {
+                abort(403, 'Unauthorized access to this cabor.');
+            }
+        }
 
         $status->update($data);
         LogSistem::catat('UPDATE', 'OrangStatus', "Ubah status ID {$status->id} untuk {$orang->nama}");
@@ -116,6 +162,20 @@ class OrangStatusController extends Controller
      */
     public function destroy(Orang $orang, OrangStatus $status)
     {
+        if ($status->orang_id !== $orang->id) {
+            abort(404);
+        }
+
+        $user = auth()->user();
+        if ($user) {
+            if ($user->jenis_id && $status->jenis_id != $user->jenis_id) {
+                abort(403, 'Unauthorized access to this jenis.');
+            }
+            if ($user->cabor_id && $status->cabor_id != $user->cabor_id) {
+                abort(403, 'Unauthorized access to this cabor.');
+            }
+        }
+
         LogSistem::catat('DELETE', 'OrangStatus', "Hapus status ID {$status->id} dari {$orang->nama}");
         $status->delete();
         return response()->json(['message' => 'Status berhasil dihapus']);

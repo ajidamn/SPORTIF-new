@@ -63,42 +63,37 @@ trait TenancyScope
                     return; // Skip filter generik
                 }
 
-                // 1. Filter by kab_kota_id (or lokasi_id) if user has kab_kota_id
+                // 1. Filter by kab_kota_id (or lokasi_id / domisili_id) if user has kab_kota_id
                 if ($user->kab_kota_id) {
                     if (Schema::hasColumn($table, 'kab_kota_id')) {
                         $builder->where($table . '.kab_kota_id', $user->kab_kota_id);
                     } elseif (Schema::hasColumn($table, 'lokasi_id')) {
                         // For Prasarana, it uses lokasi_id instead of kab_kota_id
                         $builder->where($table . '.lokasi_id', $user->kab_kota_id);
+                    } elseif (Schema::hasColumn($table, 'domisili_id')) {
+                        // For Orang, it uses domisili_id instead of kab_kota_id
+                        $builder->where($table . '.domisili_id', $user->kab_kota_id);
                     }
                 }
 
-                // 2. Filter by jenis_id if user is bound to a specific jenis
-                if ($user->jenis_id) {
-                    if (Schema::hasColumn($table, 'jenis_id')) {
+                // 2 & 3. Filter by jenis_id and/or cabor_id
+                if ($table === 'orang') {
+                    if ($user->jenis_id || $user->cabor_id) {
+                        $builder->whereHas('statusList', function($q) use ($user) {
+                            if ($user->jenis_id) {
+                                $q->where('jenis_id', $user->jenis_id);
+                            }
+                            if ($user->cabor_id) {
+                                $q->where('cabor_id', $user->cabor_id);
+                            }
+                        });
+                    }
+                } else {
+                    if ($user->jenis_id && Schema::hasColumn($table, 'jenis_id')) {
                         $builder->where($table . '.jenis_id', $user->jenis_id);
-                    } elseif ($table === 'orang') {
-                        // For Orang, jenis_id is inside orang_status pivot
-                        $builder->whereHas('statusList', function($q) use ($user) {
-                            $q->where('jenis_id', $user->jenis_id);
-                        });
                     }
-                }
-
-                // 3. Filter by cabor_id if user is bound to a specific cabor
-                if ($user->cabor_id) {
-                    if (Schema::hasColumn($table, 'cabor_id')) {
+                    if ($user->cabor_id && Schema::hasColumn($table, 'cabor_id')) {
                         $builder->where($table . '.cabor_id', $user->cabor_id);
-                    } elseif ($table === 'orang') {
-                        // For Orang, cabor_id is inside orang_status pivot
-                        $builder->whereHas('statusList', function($q) use ($user) {
-                            $q->where('cabor_id', $user->cabor_id);
-                        });
-                    } elseif ($table === 'events') {
-                        // Event cabor is pivot event_cabor
-                        $builder->whereHas('cabors', function($q) use ($user) {
-                            $q->where('cabor_id', $user->cabor_id);
-                        });
                     }
                 }
 
