@@ -24,7 +24,7 @@
             --font-body: 'Inter', sans-serif;
             --font-display: 'Outfit', sans-serif;
         }
-        
+
         body {
             font-family: var(--font-body);
             background: var(--dark-bg);
@@ -253,6 +253,7 @@
             color: #fff;
         }
     </style>
+    <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </head>
 <body>
     <div class="login-wrapper">
@@ -307,6 +308,11 @@
                         <i class="bi bi-question-circle me-1"></i>Lupa Password?
                     </a>
                 </div>
+
+                <div class="mb-4 d-flex justify-content-center">
+                    <div class="cf-turnstile" data-sitekey="{{ config('services.turnstile.site_key') }}" data-action="login"></div>
+                </div>
+
                 <button type="submit" class="btn btn-login">
                     <i class="bi bi-box-arrow-in-right me-2"></i>Masuk Admin
                 </button>
@@ -332,7 +338,7 @@
                     @csrf
                     <div class="modal-body">
                         <p style="color: var(--text-secondary); font-size: 0.85rem; line-height: 1.6;">
-                            Permintaan reset password akan dikirim sebagai tiket aduan. 
+                            Permintaan reset password akan dikirim sebagai tiket aduan.
                             Mohon sertakan <strong>No. WhatsApp Anda</strong> agar Admin dapat mengirimkan password baru.
                         </p>
 
@@ -345,18 +351,22 @@
 
                         <div class="mb-3">
                             <label class="form-label" for="forgot_username">Username</label>
-                            <input type="text" name="username" id="forgot_username" class="form-control" 
+                            <input type="text" name="username" id="forgot_username" class="form-control"
                                    placeholder="Masukkan username Anda" value="{{ old('username') }}" required>
                         </div>
                         <div class="mb-3">
                             <label class="form-label" for="forgot_no_wa">No. WhatsApp Anda</label>
-                            <input type="text" name="no_wa" id="forgot_no_wa" class="form-control" 
+                            <input type="text" name="no_wa" id="forgot_no_wa" class="form-control"
                                    placeholder="Contoh: 08123456789" value="{{ old('no_wa') }}" required>
                         </div>
                         <div class="mb-3">
                             <label class="form-label" for="forgot_deskripsi">Deskripsi Masalah</label>
-                            <textarea name="deskripsi" id="forgot_deskripsi" class="form-control" rows="2" 
+                            <textarea name="deskripsi" id="forgot_deskripsi" class="form-control" rows="2"
                                       placeholder="Jelaskan permasalahan Anda..." required>{{ old('deskripsi', 'Saya lupa password dan memohon untuk dilakukan reset password.') }}</textarea>
+                        </div>
+
+                        <div class="mb-3 d-flex justify-content-center">
+                            <div class="cf-turnstile" data-sitekey="{{ config('services.turnstile.site_key') }}" data-action="forgot_password"></div>
                         </div>
                     </div>
                     <div class="modal-footer border-0 pt-0">

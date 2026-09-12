@@ -43,6 +43,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'password_confirmation',
             'one_time_password',
             'recovery_code',
+            'cf-turnstile-response',
         ]);
 
         // ISO 27001 — Jangan expose stack trace di API (production)

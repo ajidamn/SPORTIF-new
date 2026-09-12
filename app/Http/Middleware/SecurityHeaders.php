@@ -31,12 +31,12 @@ class SecurityHeaders
         
         // R10: Content-Security-Policy to mitigate XSS
         $csp = "default-src 'self'; " .
-               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://code.jquery.com https://cdn.datatables.net https://unpkg.com; " .
+               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://code.jquery.com https://cdn.datatables.net https://unpkg.com https://challenges.cloudflare.com; " .
                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdn.datatables.net https://unpkg.com; " .
                "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; " .
                "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com; " .
                "connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com; " .
-               "frame-src 'self'; " .
+               "frame-src 'self' https://challenges.cloudflare.com; " .
                "object-src 'none'; " .
                "base-uri 'self';";
         $response->headers->set('Content-Security-Policy', $csp);

@@ -29,6 +29,7 @@ class AdminAuthController extends Controller
         $request->validate([
             'login_id' => 'required|string',
             'password'  => 'required',
+            'cf-turnstile-response' => ['required', new \App\Rules\TurnstileToken('login')],
         ]);
 
         $loginId = $request->input('login_id');
@@ -179,6 +180,7 @@ class AdminAuthController extends Controller
             'username'  => 'required|string',
             'no_wa'     => 'required|string',
             'deskripsi' => 'required|string|max:1000',
+            'cf-turnstile-response' => ['required', new \App\Rules\TurnstileToken('forgot_password')],
         ], [
             'username.required'  => 'Username wajib diisi.',
             'no_wa.required'     => 'Nomor WhatsApp wajib diisi.',

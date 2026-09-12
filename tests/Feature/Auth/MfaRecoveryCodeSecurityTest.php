@@ -7,10 +7,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
+use Tests\Feature\Auth\Concerns\MocksTurnstile;
 use App\Models\LogSistem;
 
 class MfaRecoveryCodeSecurityTest extends TestCase
 {
+    use MocksTurnstile;
+
     use RefreshDatabase;
 
     protected function createUserWithMfa($secret = null): User
@@ -26,9 +29,11 @@ class MfaRecoveryCodeSecurityTest extends TestCase
 
     protected function createPendingMfaState(User $user)
     {
+        $this->mockTurnstileSuccess();
         $this->post('/admin/login', [
             'login_id' => $user->username,
             'password' => 'password',
+            'cf-turnstile-response' => 'VALID_TOKEN'
         ]);
     }
 

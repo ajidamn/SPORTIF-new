@@ -7,9 +7,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
+use Tests\Feature\Auth\Concerns\MocksTurnstile;
 
 class MfaSecurityTest extends TestCase
 {
+    use MocksTurnstile;
+
     use RefreshDatabase;
 
     protected function createUserWithMfa($secret = null): User
@@ -55,9 +58,12 @@ class MfaSecurityTest extends TestCase
     {
         $user = $this->createUserWithMfa();
 
+        $this->mockTurnstileSuccess();
+
         $response = $this->post('/admin/login', [
             'login_id' => $user->username,
             'password' => 'password',
+            'cf-turnstile-response' => 'VALID_TOKEN'
         ]);
 
         $response->assertRedirect('/admin/mfa/challenge');
@@ -339,9 +345,12 @@ class MfaSecurityTest extends TestCase
         $user = $this->createUserWithMfa();
         $validOtp = app('pragmarx.google2fa')->getCurrentOtp($user->google2fa_secret);
 
+        $this->mockTurnstileSuccess();
+
         $this->post('/admin/login', [
             'login_id' => $user->username,
             'password' => 'password',
+            'cf-turnstile-response' => 'VALID_TOKEN'
         ]);
 
         $this->post('/admin/mfa/challenge', [
@@ -360,9 +369,12 @@ class MfaSecurityTest extends TestCase
     {
         $user = $this->createUserWithMfa();
 
+        $this->mockTurnstileSuccess();
+
         $this->post('/admin/login', [
             'login_id' => $user->username,
             'password' => 'password',
+            'cf-turnstile-response' => 'VALID_TOKEN'
         ]);
 
         $response = $this->withHeaders([
@@ -434,9 +446,12 @@ class MfaSecurityTest extends TestCase
     {
         $user = $this->createUserWithMfa();
 
+        $this->mockTurnstileSuccess();
+
         $response = $this->post('/admin/login', [
             'login_id' => $user->username,
             'password' => 'password',
+            'cf-turnstile-response' => 'VALID_TOKEN'
         ]);
 
         $response->assertRedirect('/admin/mfa/challenge');
@@ -534,9 +549,12 @@ class MfaSecurityTest extends TestCase
         $user = $this->createUserWithoutMfa();
         $oldVersion = $user->auth_session_version;
 
+        $this->mockTurnstileSuccess();
+
         $loginResponse = $this->post('/admin/login', [
             'login_id' => $user->username,
             'password' => 'password',
+            'cf-turnstile-response' => 'VALID_TOKEN'
         ]);
         $loginResponse->assertRedirect('/admin/mfa/setup');
 
@@ -597,9 +615,11 @@ class MfaSecurityTest extends TestCase
         ];
 
         // Session B (a new request with password only)
+        $this->mockTurnstileSuccess();
         $responseB = $this->post('/admin/login', [
             'login_id' => $user->username,
             'password' => 'password',
+            'cf-turnstile-response' => 'VALID_TOKEN'
         ]);
 
         $responseB->assertRedirect('/admin/mfa/challenge');
@@ -668,9 +688,12 @@ class MfaSecurityTest extends TestCase
         $user = $this->createUserWithMfa();
         $validOtp = app('pragmarx.google2fa')->getCurrentOtp($user->google2fa_secret);
 
+        $this->mockTurnstileSuccess();
+
         $this->post('/admin/login', [
             'login_id' => $user->username,
             'password' => 'password',
+            'cf-turnstile-response' => 'VALID_TOKEN'
         ]);
 
         $this->post('/admin/mfa/challenge', [
@@ -701,9 +724,11 @@ class MfaSecurityTest extends TestCase
         $user = $this->createUserWithMfa();
 
         // 1. Password only
+        $this->mockTurnstileSuccess();
         $this->post('/admin/login', [
             'login_id' => $user->username,
             'password' => 'password',
+            'cf-turnstile-response' => 'VALID_TOKEN'
         ]);
         $this->assertDatabaseCount('log_sistem', 0);
 

@@ -5,6 +5,7 @@ namespace Tests\Feature\Auth;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\WithFaker;
 use Tests\TestCase;
+use Tests\Feature\Auth\Concerns\MocksTurnstile;
 use App\Models\User;
 use App\Models\Ticket;
 use Illuminate\Support\Facades\Hash;
@@ -13,6 +14,8 @@ use App\Models\LogSistem;
 
 class AdminMfaResetTest extends TestCase
 {
+    use MocksTurnstile;
+
     use RefreshDatabase;
 
     protected function setUp(): void
