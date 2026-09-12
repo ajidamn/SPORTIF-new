@@ -123,17 +123,29 @@ class DashboardApiController extends Controller
         if ($event_id) $qRiwayat->where('event_id', $event_id);
         if ($medali) $qRiwayat->where('medali', $medali);
         
-        $qRiwayat->whereHas('event', function ($q) use ($kab_kota_id, $jenis_id, $tahun, $skala_id) {
-            if ($kab_kota_id) $q->where('kab_kota_id', $kab_kota_id);
+        // Atribusi medali per wilayah mengikuti kontingen yang diwakili saat
+        // event (riwayat_event.kab_kota_id) — bukan lokasi event dan bukan
+        // domisili atlet. Untuk akun kab/kota, getScopeParams sudah memaksa
+        // $kab_kota_id ke wilayah akun sehingga filter dari request tidak dapat
+        // membuka agregat wilayah lain. Riwayat tanpa kontingen tidak masuk
+        // rekap kab/kota mana pun.
+        if ($kab_kota_id) $qRiwayat->where('riwayat_event.kab_kota_id', $kab_kota_id);
+
+        // TenancyScope dilepas hanya pada dua subquery agregat ini supaya medali
+        // historis tidak hilang saat event digelar di luar wilayah atau atlet
+        // berpindah domisili. Kewenangan tetap ditegakkan eksplisit lewat
+        // kontingen di atas, serta cabor dan jenis di bawah.
+        $qRiwayat->whereHas('event', function ($q) use ($jenis_id, $tahun, $skala_id) {
+            $q->withoutGlobalScope('tenancy');
             if ($jenis_id) $q->where('jenis_id', $jenis_id);
             if ($tahun) $q->where('tahun', $tahun);
             if ($skala_id) $q->where('skala_id', $skala_id);
         });
 
-        $qRiwayat->whereHas('orang', function ($q) use ($gender, $disabilitas, $kab_kota_id) {
+        $qRiwayat->whereHas('orang', function ($q) use ($gender, $disabilitas) {
+            $q->withoutGlobalScope('tenancy');
             if ($gender) $q->where('gender', $gender);
             if ($disabilitas) $q->where('disabilitas', true);
-            if ($kab_kota_id) $q->where('domisili_id', $kab_kota_id);
         });
 
         $riwayats = $qRiwayat->get();
@@ -383,8 +395,12 @@ class DashboardApiController extends Controller
         $tahun = $request->tahun;
         $skala_id = $request->skala_id;
         
-        $qRiwayat->whereHas('event', function ($q) use ($kab_kota_id, $jenis_id, $tahun, $skala_id) {
-            if ($kab_kota_id) $q->where('kab_kota_id', $kab_kota_id);
+        // Atribusi wilayah sama seperti rekap prestasi: kontingen pada riwayat.
+        // Akses atas atlet itu sendiri tetap dijaga Orang::find() di atas.
+        if ($kab_kota_id) $qRiwayat->where('riwayat_event.kab_kota_id', $kab_kota_id);
+
+        $qRiwayat->whereHas('event', function ($q) use ($jenis_id, $tahun, $skala_id) {
+            $q->withoutGlobalScope('tenancy');
             if ($jenis_id) $q->where('jenis_id', $jenis_id);
             if ($tahun) $q->where('tahun', $tahun);
             if ($skala_id) $q->where('skala_id', $skala_id);
