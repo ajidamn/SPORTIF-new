@@ -43,23 +43,31 @@ class UserController extends Controller
             'password' => ['required', Password::min(8)->letters()->numbers()->symbols()],
             'role' => 'required',
             'kab_kota_id' => 'nullable|exists:kab_kota,id',
-            'cabor_id' => 'nullable|exists:cabor,id',
+            'cabor_id' => 'nullable|exists:cabors,id',
             'jenis_id' => 'nullable|exists:jenis,id',
             'is_active' => 'nullable|boolean'
         ]);
 
-        $u = User::create([
-            'name' => $d['name'],
-            'username' => $d['username'],
-            'email' => $d['email'],
-            'password' => Hash::make($d['password']),
-            'kab_kota_id' => $d['kab_kota_id'] ?? null,
-            'cabor_id' => $d['cabor_id'] ?? null,
-            'jenis_id' => $d['jenis_id'] ?? null,
-            'is_active' => $r->boolean('is_active', true)
-        ]);
-        
-        $u->syncRoles([$d['role']]);
+        if (User::requiresCabor($d['role']) && empty($d['cabor_id'])) {
+            return response()->json(['errors' => ['cabor_id' => ['Role ini diwajibkan memiliki cabor spesifik.']]], 422);
+        }
+
+        $u = \Illuminate\Support\Facades\DB::transaction(function () use ($r, $d) {
+            $u = User::create([
+                'name' => $d['name'],
+                'username' => $d['username'],
+                'email' => $d['email'],
+                'password' => Hash::make($d['password']),
+                'kab_kota_id' => $d['kab_kota_id'] ?? null,
+                'cabor_id' => $d['cabor_id'] ?? null,
+                'jenis_id' => $d['jenis_id'] ?? null,
+                'is_active' => $r->boolean('is_active', true)
+            ]);
+
+            $u->syncRoles([$d['role']]);
+            return $u;
+        });
+
         LogSistem::catat('CREATE', 'User', "Menambah user: {$u->name} ({$d['role']})");
         return response()->json($u->load('roles', 'kabKota', 'cabor', 'jenis'), 201);
     }
@@ -76,28 +84,46 @@ class UserController extends Controller
             'username' => "required|string|unique:users,username,{$user->id}",
             'email' => "required|email|unique:users,email,{$user->id}",
             'password' => ['nullable', Password::min(8)->letters()->numbers()->symbols()],
-            'role' => 'required',
+            'role' => 'nullable', // role is optional on update
             'kab_kota_id' => 'nullable|exists:kab_kota,id',
-            'cabor_id' => 'nullable|exists:cabor,id',
+            'cabor_id' => 'nullable|exists:cabors,id',
             'jenis_id' => 'nullable|exists:jenis,id',
             'is_active' => 'nullable|boolean'
         ]);
 
-        $user->update([
-            'name' => $d['name'],
-            'username' => $d['username'],
-            'email' => $d['email'],
-            'kab_kota_id' => $d['kab_kota_id'] ?? null,
-            'cabor_id' => $d['cabor_id'] ?? null,
-            'jenis_id' => $d['jenis_id'] ?? null,
-            'is_active' => $r->boolean('is_active', true)
-        ]);
+        $finalRoles = $r->has('role') ? [$d['role']] : $user->roles;
+        // Evaluate cabor_id explicitly. If the key exists, it means it was sent (could be null). If not sent, keep existing.
+        $finalCaborId = $r->has('cabor_id') ? ($d['cabor_id'] ?? null) : $user->cabor_id;
 
-        if ($r->filled('password')) {
-            $user->update(['password' => Hash::make($r->password)]);
+        if (User::requiresCabor($finalRoles) && empty($finalCaborId)) {
+            return response()->json(['errors' => ['cabor_id' => ['Role ini diwajibkan memiliki cabor spesifik.']]], 422);
         }
-        
-        $user->syncRoles([$d['role']]);
+
+        $user = \Illuminate\Support\Facades\DB::transaction(function () use ($r, $d, $user) {
+            $updateData = [
+                'name' => $d['name'],
+                'username' => $d['username'],
+                'email' => $d['email'],
+                'is_active' => $r->boolean('is_active', true)
+            ];
+
+            if ($r->has('kab_kota_id')) $updateData['kab_kota_id'] = $d['kab_kota_id'] ?? null;
+            if ($r->has('cabor_id')) $updateData['cabor_id'] = $d['cabor_id'] ?? null;
+            if ($r->has('jenis_id')) $updateData['jenis_id'] = $d['jenis_id'] ?? null;
+
+            if ($r->filled('password')) {
+                $updateData['password'] = Hash::make($r->password);
+            }
+
+            $user->update($updateData);
+
+            if ($r->has('role')) {
+                $user->syncRoles([$d['role']]);
+            }
+
+            return $user;
+        });
+
         LogSistem::catat('UPDATE', 'User', "Update user: {$user->name}");
         return response()->json($user->load('roles', 'kabKota', 'cabor', 'jenis'));
     }

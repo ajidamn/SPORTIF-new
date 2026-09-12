@@ -38,7 +38,7 @@ Route::get('/admin/mfa/recovery/display', [\App\Http\Controllers\Web\MfaControll
 Route::post('/admin/mfa/recovery/generate', [\App\Http\Controllers\Web\MfaController::class, 'generateRecoveryCodes'])->name('admin.mfa.recovery.generate')->middleware(['auth', 'throttle:mfa-recovery-verification']);
 
 // ── Admin Panel (Authenticated) ────────────────────────────
-Route::prefix('admin')->name('admin.')->middleware(['auth'])->group(function () {
+Route::prefix('admin')->name('admin.')->middleware(['auth', 'domain.binding'])->group(function () {
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/events/calendar', function () { return view('admin.event-calendar'); })->name('events.calendar');
     Route::get('/events/{id}/peserta', [App\Http\Controllers\Web\EventPesertaController::class, 'index'])->name('events.peserta');

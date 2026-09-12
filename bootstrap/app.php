@@ -34,6 +34,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'readonly' => \App\Http\Middleware\CheckReadOnly::class,
             'log-sensitive' => \App\Http\Middleware\LogSensitiveAccess::class,
             'mfa'      => \App\Http\Middleware\RequireMfa::class,
+            'domain.binding' => \App\Http\Middleware\CheckDomainBinding::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

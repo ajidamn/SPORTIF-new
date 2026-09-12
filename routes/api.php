@@ -9,7 +9,7 @@ use App\Http\Controllers\Api;
 |--------------------------------------------------------------------------
 */
 
-Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa'])->group(function () {
+Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'domain.binding'])->group(function () {
 
     // ══════════════════════════════════════════════════════════
     //  PROFIL — Semua user bisa update profil sendiri
