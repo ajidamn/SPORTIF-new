@@ -323,8 +323,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return '<span class="text-muted">-</span>';
             }},
             { data:null, orderable:false, className:'text-end', render:(d,t,r)=>`
+                ${!@json($isReadOnly) ? `
                 <button class="btn btn-sm btn-outline-primary" onclick="editPeserta(${r.id})" title="Edit"><i class="bi bi-pencil"></i></button>
                 <button class="btn btn-sm btn-outline-danger" onclick="deletePeserta(${r.id})" title="Hapus"><i class="bi bi-trash"></i></button>
+                ` : ''}
             `}
         ],
         drawCallback: function() {

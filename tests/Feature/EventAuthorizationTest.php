@@ -86,4 +86,64 @@ class EventAuthorizationTest extends TestCase
         $response2 = $this->actAs($adminRenang)->getJson("/api/v1/events/{$eventPanahan->id}");
         $response2->assertStatus(404);
     }
+
+    public function test_kepala_dinas_cannot_mutate_medals()
+    {
+        $jenisPrestasi = Jenis::where('nama', 'Olahraga Prestasi')->firstOrFail();
+        $skalaNasional = Skala::where('nama', 'Nasional')->firstOrFail();
+
+        $kepalaDinas = $this->createAdmin('Kepala Dinas Provinsi', [
+            'jenis_id' => $jenisPrestasi->id,
+        ]);
+
+        $event = Event::create([
+            'nama' => 'Kejuaraan Test Medali',
+            'jenis_id' => $jenisPrestasi->id,
+            'skala_id' => $skalaNasional->id,
+            'penyelenggara' => 'Pengprov Test',
+            'tanggal_mulai' => now(),
+            'tanggal_selesai' => now()->addDays(2),
+        ]);
+
+        $orang = \App\Models\Orang::create([
+            'nama' => 'Test Orang Medali',
+            'nik' => '1234567890123456',
+            'is_active' => true,
+        ]);
+
+        // 1. Coba Tambah (POST /api/v1/orang/{orang}/riwayat)
+        $payloadCreate = [
+            'items' => [
+                [
+                    'event_id' => $event->id,
+                    'medali' => 'emas',
+                ]
+            ]
+        ];
+        $resCreate = $this->actAs($kepalaDinas)->postJson("/api/v1/orang/{$orang->id}/riwayat", $payloadCreate);
+        $this->assertTrue(in_array($resCreate->status(), [403, 404]), "Expected 403 or 404, got " . $resCreate->status());
+
+        // Buat data riwayat event secara manual untuk diuji update & delete
+        $riwayat = \App\Models\RiwayatEvent::create([
+            'orang_id' => $orang->id,
+            'event_id' => $event->id,
+            'medali' => 'perak'
+        ]);
+
+        // 2. Coba Update (PUT /api/v1/riwayat-event/{riwayatEvent})
+        $resUpdate = $this->actAs($kepalaDinas)->putJson("/api/v1/riwayat-event/{$riwayat->id}", [
+            'medali' => 'emas'
+        ]);
+        $resUpdate->assertStatus(403);
+
+        // 3. Coba Delete (DELETE /api/v1/riwayat-event/{riwayatEvent})
+        $resDelete = $this->actAs($kepalaDinas)->deleteJson("/api/v1/riwayat-event/{$riwayat->id}");
+        $resDelete->assertStatus(403);
+
+        // Pastikan database utuh
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayat->id,
+            'medali' => 'perak'
+        ]);
+    }
 }
