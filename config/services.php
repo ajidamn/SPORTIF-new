@@ -31,7 +31,7 @@ return [
     'turnstile' => [
         'site_key' => env('TURNSTILE_SITE_KEY'),
         'secret_key' => env('TURNSTILE_SECRET_KEY'),
-        'allowed_hostnames' => env('TURNSTILE_ALLOWED_HOSTNAMES'),
+        'allowed_hostnames' => array_filter(array_map('trim', explode(',', env('TURNSTILE_ALLOWED_HOSTNAMES', '')))),
     ],
 
     'slack' => [

@@ -120,6 +120,48 @@ class TurnstileSecurityTest extends TestCase
         $response2->assertSessionHasErrors('cf-turnstile-response');
     }
 
+    public function test_multi_host_configuration_accepts_first_host()
+    {
+        $user = $this->createUser();
+        $this->mockTurnstileSuccess('login', 'sportif.cloud');
+        Config::set('services.turnstile.allowed_hostnames', ['sportif.cloud', 'localhost']);
+
+        $response = $this->post(route('admin.login'), [
+            'login_id' => $user->username,
+            'password' => 'password123',
+            'cf-turnstile-response' => 'TOKEN'
+        ]);
+        $response->assertRedirect(route('admin.mfa.setup'));
+    }
+
+    public function test_multi_host_configuration_accepts_second_host()
+    {
+        $user = $this->createUser();
+        $this->mockTurnstileSuccess('login', 'localhost');
+        Config::set('services.turnstile.allowed_hostnames', ['sportif.cloud', 'localhost']);
+
+        $response = $this->post(route('admin.login'), [
+            'login_id' => $user->username,
+            'password' => 'password123',
+            'cf-turnstile-response' => 'TOKEN'
+        ]);
+        $response->assertRedirect(route('admin.mfa.setup'));
+    }
+
+    public function test_multi_host_configuration_rejects_unlisted_host()
+    {
+        $user = $this->createUser();
+        $this->mockTurnstileSuccess('login', 'attacker.com');
+        Config::set('services.turnstile.allowed_hostnames', ['sportif.cloud', 'localhost']);
+
+        $response = $this->post(route('admin.login'), [
+            'login_id' => $user->username,
+            'password' => 'password123',
+            'cf-turnstile-response' => 'TOKEN'
+        ]);
+        $response->assertSessionHasErrors('cf-turnstile-response');
+    }
+
     public function test_provider_rejection_fails_safely()
     {
         $user = $this->createUser();

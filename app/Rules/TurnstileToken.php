@@ -24,9 +24,9 @@ class TurnstileToken implements ValidationRule
         }
 
         $secret = config('services.turnstile.secret_key');
-        $allowedHostname = config('services.turnstile.allowed_hostnames');
+        $allowedHostnames = config('services.turnstile.allowed_hostnames');
 
-        if (!$secret || !$allowedHostname) {
+        if (!$secret || empty($allowedHostnames)) {
             Log::error('Cloudflare Turnstile config is missing.');
             $fail('Sistem sedang dalam gangguan sementara (konfigurasi). Silakan coba lagi nanti.');
             return;
@@ -51,7 +51,7 @@ class TurnstileToken implements ValidationRule
                 return;
             }
 
-            if (empty($data['hostname']) || $data['hostname'] !== $allowedHostname) {
+            if (empty($data['hostname']) || !in_array($data['hostname'], (array)$allowedHostnames, true)) {
                 $fail('Verifikasi keamanan gagal (asal tidak diizinkan).');
                 return;
             }

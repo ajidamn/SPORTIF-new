@@ -773,4 +773,78 @@ class MfaSecurityTest extends TestCase
 
         $this->assertDatabaseCount('log_sistem', 1);
     }
+
+    public function test_legacy_plaintext_secret_causes_decrypt_exception_on_login()
+    {
+        $user = \App\Models\User::factory()->create(['password' => bcrypt('password123')]);
+
+        // 1. Simulate legacy plaintext secret using Query Builder (bypassing Eloquent mutators)
+        \Illuminate\Support\Facades\DB::table('users')
+            ->where('id', $user->id)
+            ->update(['google2fa_secret' => 'JBSWY3DPEHPK3PXP']);
+
+        // 2. We expect a DecryptException when Eloquent tries to read the encrypted cast
+        $this->withoutExceptionHandling();
+        $this->expectException(\Illuminate\Contracts\Encryption\DecryptException::class);
+
+        $this->mockTurnstileSuccess();
+
+        // 3. Attempt login
+        $this->post(route('admin.login'), [
+            'login_id' => $user->username,
+            'password' => 'password123',
+            'cf-turnstile-response' => 'TOKEN'
+        ]);
+    }
+
+    public function test_empty_string_secret_causes_decrypt_exception_on_login()
+    {
+        $user = \App\Models\User::factory()->create(['password' => bcrypt('password123')]);
+
+        // 1. Simulate broken empty string secret using Query Builder
+        \Illuminate\Support\Facades\DB::table('users')
+            ->where('id', $user->id)
+            ->update(['google2fa_secret' => '']);
+
+        // 2. We expect a DecryptException
+        $this->withoutExceptionHandling();
+        $this->expectException(\Illuminate\Contracts\Encryption\DecryptException::class);
+
+        $this->mockTurnstileSuccess();
+
+        // 3. Attempt login
+        $this->post(route('admin.login'), [
+            'login_id' => $user->username,
+            'password' => 'password123',
+            'cf-turnstile-response' => 'TOKEN'
+        ]);
+    }
+
+    public function test_recovered_null_secret_requires_mfa_setup_and_maintains_security()
+    {
+        // 1. Create a recovered user with no secret and a specific auth_session_version
+        $user = \App\Models\User::factory()->create([
+            'password' => bcrypt('password123'),
+            'google2fa_secret' => null,
+            'auth_session_version' => 2,
+        ]);
+
+        $this->mockTurnstileSuccess();
+
+        // 2. Login with correct password
+        $response = $this->post(route('admin.login'), [
+            'login_id' => $user->username,
+            'password' => 'password123',
+            'cf-turnstile-response' => 'TOKEN'
+        ]);
+
+        // 3. Should redirect to MFA setup (not challenge or dashboard)
+        $response->assertRedirect(route('admin.mfa.setup'));
+
+        // 4. Session should have mfa_pending_session_version matching user's incremented version
+        $response->assertSessionHas('mfa_pending_session_version', 2);
+
+        // 5. User is NOT fully authenticated yet
+        $this->assertFalse(auth()->check());
+    }
 }

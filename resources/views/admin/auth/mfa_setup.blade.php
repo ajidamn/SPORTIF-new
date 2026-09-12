@@ -18,7 +18,7 @@
 <body>
     <div class="card">
         <h2>Setup Keamanan Ganda (MFA)</h2>
-        <p style="color: #6b7280; font-size: 14px;">Akun SuperAdmin wajib menggunakan perlindungan ekstra. Silakan *scan* QR Code di bawah menggunakan aplikasi <strong>Google Authenticator</strong> di HP Anda.</p>
+        <p style="color: #6b7280; font-size: 14px;">Untuk menjaga keamanan akun, semua pengguna wajib mengaktifkan autentikasi dua faktor (MFA). Pindai kode QR menggunakan Google Authenticator, lalu masukkan kode verifikasi 6 digit.</p>
         
         <div style="margin: 20px 0;">
             {!! $qrCodeUrl !!}

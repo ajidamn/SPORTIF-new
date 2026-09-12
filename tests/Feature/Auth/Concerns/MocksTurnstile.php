@@ -17,7 +17,9 @@ trait MocksTurnstile
     {
         Config::set('services.turnstile.site_key', '1x00000000000000000000AA');
         Config::set('services.turnstile.secret_key', '2x0000000000000000000000000000000AA');
-        Config::set('services.turnstile.allowed_hostnames', 'sportif.cloud');
+        if (!config()->has('services.turnstile.allowed_hostnames')) {
+            Config::set('services.turnstile.allowed_hostnames', 'sportif.cloud');
+        }
 
         Http::fake([
             'challenges.cloudflare.com/turnstile/v0/siteverify' => Http::response([
@@ -37,7 +39,9 @@ trait MocksTurnstile
     {
         Config::set('services.turnstile.site_key', '1x00000000000000000000AA');
         Config::set('services.turnstile.secret_key', '2x0000000000000000000000000000000AA');
-        Config::set('services.turnstile.allowed_hostnames', 'sportif.cloud');
+        if (!config()->has('services.turnstile.allowed_hostnames')) {
+            Config::set('services.turnstile.allowed_hostnames', 'sportif.cloud');
+        }
 
         Http::fake([
             'challenges.cloudflare.com/turnstile/v0/siteverify' => Http::response([
