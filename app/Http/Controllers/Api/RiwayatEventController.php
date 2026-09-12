@@ -12,6 +12,24 @@ use Illuminate\Support\Facades\DB;
 class RiwayatEventController extends Controller
 {
     /**
+     * Ownership check for a riwayat that is addressed directly by id.
+     *
+     * Authority over a riwayat follows authority over its participant (Orang),
+     * not the location where the Event took place. Orang is guarded by
+     * TenancyScope, so an out-of-scope participant resolves to nothing and the
+     * riwayat is treated as not found — the same behaviour as accessing that
+     * participant directly.
+     */
+    protected function authorizeRiwayatOwnership(RiwayatEvent $riwayatEvent): void
+    {
+        // withTrashed keeps the tenancy filter while leaving soft-deleted
+        // participants as editable as they were before this check existed.
+        if (! Orang::withTrashed()->whereKey($riwayatEvent->orang_id)->exists()) {
+            abort(404);
+        }
+    }
+
+    /**
      * Riwayat event milik orang tertentu (untuk Tab 3 pada modal orang).
      */
     public function indexByOrang(Orang $orang)
@@ -73,6 +91,8 @@ class RiwayatEventController extends Controller
      */
     public function update(Request $request, RiwayatEvent $riwayatEvent)
     {
+        $this->authorizeRiwayatOwnership($riwayatEvent);
+
         $data = $request->validate([
             'event_id'   => 'sometimes|exists:events,id',
             'cabor_id'   => 'nullable|exists:cabors,id',
@@ -97,6 +117,8 @@ class RiwayatEventController extends Controller
      */
     public function destroy(RiwayatEvent $riwayatEvent)
     {
+        $this->authorizeRiwayatOwnership($riwayatEvent);
+
         LogSistem::catat('DELETE', 'RiwayatEvent', "Menghapus riwayat event ID {$riwayatEvent->id}");
         $riwayatEvent->delete();
         return response()->json(['message' => 'Riwayat berhasil dihapus']);
