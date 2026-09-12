@@ -479,12 +479,127 @@ class UserDomainValidationTest extends TestCase
         $response->assertStatus(403);
 
         // Assert the custom view is returned containing "Account Domain Incomplete"
-        $response->assertSee('Account Domain Incomplete');
+        $response->assertSee('Cabang Olahraga atau Wilayah yang spesifik');
         $response->assertSee('Logout');
 
         // But logout route should still be accessible
         $logoutResponse = $this->post('/admin/logout');
         $logoutResponse->assertRedirect('/admin/login');
         $this->assertGuest();
+    }
+    public function test_legacy_incomplete_region_user_api_access_is_rejected_with_403()
+    {
+        $legacyUser = User::create([
+            'name' => 'Legacy Incomplete Region',
+            'username' => 'legacy_region',
+            'email' => 'legacy_region@test.com',
+            'password' => \Illuminate\Support\Facades\Hash::make('Sportif2026!'),
+            'kab_kota_id' => null, // INCOMPLETE DOMAIN
+            'is_active' => true,
+        ]);
+        $legacyUser->google2fa_secret = 'SECRET1234567890';
+        $legacyUser->save();
+        $legacyUser->assignRole('Admin Dispora Kab/Kota'); // Role wajib wilayah, tidak wajib cabor
+
+        $this->actingAs($legacyUser)->withSession([
+            'mfa_verified' => true,
+            'mfa_verified_user_id' => $legacyUser->id,
+            'auth_session_version' => $legacyUser->auth_session_version
+        ]);
+
+        $response = $this->getJson('/api/v1/events');
+        $response->assertStatus(403)
+                 ->assertJson([
+                     'code' => 'ACCOUNT_DOMAIN_INCOMPLETE'
+                 ]);
+    }
+
+    public function test_legacy_incomplete_region_user_web_access_shows_403_view_but_can_logout()
+    {
+        $legacyUser = User::create([
+            'name' => 'Legacy Incomplete Region Web',
+            'username' => 'legacy_region_web',
+            'email' => 'legacy_region_web@test.com',
+            'password' => \Illuminate\Support\Facades\Hash::make('Sportif2026!'),
+            'kab_kota_id' => null,
+            'is_active' => true,
+        ]);
+        $legacyUser->google2fa_secret = 'SECRET1234567890';
+        $legacyUser->save();
+        $legacyUser->assignRole('Admin Dispora Kab/Kota');
+
+        $this->actingAs($legacyUser)->withSession([
+            'mfa_verified' => true,
+            'mfa_verified_user_id' => $legacyUser->id,
+            'auth_session_version' => $legacyUser->auth_session_version
+        ]);
+
+        $response = $this->get('/admin');
+        $response->assertStatus(403);
+        $response->assertSee('Cabang Olahraga atau Wilayah yang spesifik'); // Updated text from previous fixes if applicable, or just "Incomplete"
+        $response->assertSee('Logout');
+
+        $logoutResponse = $this->post('/admin/logout');
+        $logoutResponse->assertRedirect('/admin/login');
+        $this->assertGuest();
+    }
+
+    public function test_admin_dispora_kab_kota_must_have_kab_kota()
+    {
+        $this->actAsSuperAdmin();
+
+        $kab = \App\Models\KabKota::first();
+        if (!$kab) {
+            $kab = \App\Models\KabKota::create([
+                'name' => 'Kabupaten Test',
+                'code' => 'KT',
+                'type' => 'kab',
+                'latitude' => 0,
+                'longitude' => 0,
+            ]);
+        }
+
+        // 1. Perubahan menjadi Admin Dispora Kab/Kota tanpa wilayah ditolak, atribut dan role lama utuh
+        $userProv = User::factory()->create([
+            'name' => 'Admin Provinsi Valid',
+            'username' => 'admin_prov_1',
+            'email' => 'prov1@test.com',
+            'kab_kota_id' => null,
+            'is_active' => true,
+        ]);
+        $userProv->assignRole('Admin Dispora Provinsi'); // Role provinsi sah tanpa kab_kota
+
+        $resChangeRoleInvalid = $this->putJson("/api/v1/users/{$userProv->id}", [
+            'name' => 'Mencoba Update',
+            'username' => $userProv->username,
+            'email' => $userProv->email,
+            'role' => 'Admin Dispora Kab/Kota',
+            'kab_kota_id' => null, // GAGAL
+        ]);
+        $resChangeRoleInvalid->assertStatus(422)->assertJsonValidationErrors('kab_kota_id');
+
+        // Assert role and attributes unchanged
+        $unchangedUser = User::find($userProv->id);
+        $this->assertTrue($unchangedUser->hasRole('Admin Dispora Provinsi'));
+        $this->assertFalse($unchangedUser->hasRole('Admin Dispora Kab/Kota'));
+        $this->assertNull($unchangedUser->kab_kota_id);
+        $this->assertEquals('Admin Provinsi Valid', $unchangedUser->name);
+
+        // 2. Perubahan role yang sama dengan wilayah valid berhasil
+        $resChangeRoleValid = $this->putJson("/api/v1/users/{$userProv->id}", [
+            'name' => 'Admin Kab Kota Valid',
+            'username' => $userProv->username,
+            'email' => $userProv->email,
+            'role' => 'Admin Dispora Kab/Kota',
+            'kab_kota_id' => $kab->id, // SAH
+        ]);
+        $resChangeRoleValid->assertStatus(200);
+
+        // Assert role and attributes changed
+        $updatedUser = User::find($userProv->id);
+        $this->assertTrue($updatedUser->hasRole('Admin Dispora Kab/Kota'));
+        $this->assertFalse($updatedUser->hasRole('Admin Dispora Provinsi'));
+        $this->assertEquals($kab->id, $updatedUser->kab_kota_id);
+        $this->assertEquals('Admin Kab Kota Valid', $updatedUser->name);
     }
 }

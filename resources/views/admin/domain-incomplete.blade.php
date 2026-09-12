@@ -16,8 +16,8 @@
 <body>
     <div class="container">
         <h2>Akses Ditolak (403)</h2>
-        <p>Akun Anda terdeteksi belum dikonfigurasi dengan data domain/wilayah/cabor yang spesifik untuk akses aplikasi ini (<strong>Account Domain Incomplete</strong>).</p>
-        <p>Akses Anda ke data operasional dibatasi. Silakan hubungi Administrator sistem untuk melengkapi profil Anda.</p>
+        <p class="text-muted">Akun Anda belum memiliki konfigurasi Cabang Olahraga atau Wilayah yang spesifik. Akses ini diwajibkan untuk peran Anda.</p>
+        <p class="text-muted mb-4">Silakan hubungi SuperAdmin atau Admin terkait untuk melengkapi konfigurasi domain akun Anda.</p>
         
         <form action="{{ route('admin.logout') }}" method="POST">
             @csrf

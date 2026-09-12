@@ -52,6 +52,10 @@ class UserController extends Controller
             return response()->json(['errors' => ['cabor_id' => ['Role ini diwajibkan memiliki cabor spesifik.']]], 422);
         }
 
+        if (User::requiresKabKota($d['role']) && empty($d['kab_kota_id'])) {
+            return response()->json(['errors' => ['kab_kota_id' => ['Role ini diwajibkan memiliki wilayah spesifik.']]], 422);
+        }
+
         $u = \Illuminate\Support\Facades\DB::transaction(function () use ($r, $d) {
             $u = User::create([
                 'name' => $d['name'],
@@ -94,9 +98,14 @@ class UserController extends Controller
         $finalRoles = $r->has('role') ? [$d['role']] : $user->roles;
         // Evaluate cabor_id explicitly. If the key exists, it means it was sent (could be null). If not sent, keep existing.
         $finalCaborId = $r->has('cabor_id') ? ($d['cabor_id'] ?? null) : $user->cabor_id;
+        $finalKabKotaId = $r->has('kab_kota_id') ? ($d['kab_kota_id'] ?? null) : $user->kab_kota_id;
 
         if (User::requiresCabor($finalRoles) && empty($finalCaborId)) {
             return response()->json(['errors' => ['cabor_id' => ['Role ini diwajibkan memiliki cabor spesifik.']]], 422);
+        }
+
+        if (User::requiresKabKota($finalRoles) && empty($finalKabKotaId)) {
+            return response()->json(['errors' => ['kab_kota_id' => ['Role ini diwajibkan memiliki wilayah spesifik.']]], 422);
         }
 
         $user = \Illuminate\Support\Facades\DB::transaction(function () use ($r, $d, $user) {
@@ -107,8 +116,13 @@ class UserController extends Controller
                 'is_active' => $r->boolean('is_active', true)
             ];
 
-            if ($r->has('kab_kota_id')) $updateData['kab_kota_id'] = $d['kab_kota_id'] ?? null;
-            if ($r->has('cabor_id')) $updateData['cabor_id'] = $d['cabor_id'] ?? null;
+            // Null eksplisit berarti permintaan penghapusan; key tidak dikirim berarti nilai tersimpan dipertahankan.
+            if ($r->has('kab_kota_id')) {
+                $updateData['kab_kota_id'] = $d['kab_kota_id'] ?? null;
+            }
+            if ($r->has('cabor_id')) {
+                $updateData['cabor_id'] = $d['cabor_id'] ?? null;
+            }
             if ($r->has('jenis_id')) $updateData['jenis_id'] = $d['jenis_id'] ?? null;
 
             if ($r->filled('password')) {

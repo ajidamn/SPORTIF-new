@@ -71,4 +71,32 @@ class User extends Authenticatable
 
         return false;
     }
+
+    /**
+     * Mengecek apakah role yang diberikan wajib terikat pada kab/kota spesifik.
+     */
+    public static function requiresKabKota($roles): bool
+    {
+        $rolesRequiringKabKota = [
+            'Kepala Dinas Kab/Kota',
+            'Admin Dispora Kab/Kota',
+            'Admin Kwarcab',
+            'Admin OKP'
+        ];
+
+        if (is_string($roles)) {
+            return in_array($roles, $rolesRequiringKabKota);
+        }
+
+        if (is_array($roles) || $roles instanceof \Illuminate\Support\Collection) {
+            foreach ($roles as $role) {
+                $roleName = is_object($role) ? $role->name : (is_array($role) ? ($role['name'] ?? null) : $role);
+                if (in_array($roleName, $rolesRequiringKabKota)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 }
