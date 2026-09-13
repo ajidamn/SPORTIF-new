@@ -243,9 +243,6 @@ class EventPesertaFormContractTest extends TestCase
         ['kabA' => $kabA, 'event' => $event] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
-
-        // Halaman peserta hanya dapat dimutasi oleh pembuat event atau
-        // SuperAdmin (Event::isEditableBy) — perilaku yang sudah ada.
         $event->forceFill(['created_by' => $adminA->id])->save();
 
         $response = $this->actAs($adminA)->get("/admin/events/{$event->id}/peserta");
@@ -256,5 +253,199 @@ class EventPesertaFormContractTest extends TestCase
         $response->assertSee("const wilayahAkun = {$kabA->id};", false);
         // Arahan koreksi lewat aduan tersedia pada form.
         $response->assertSee('ajukan aduan kepada Admin Dispora Provinsi', false);
+    }
+
+    // ── B-18: kontrol peserta terpisah dari hak master Event ────
+
+    public function test_admin_bukan_pembuat_event_tetap_melihat_kontrol_peserta()
+    {
+        ['kabA' => $kabA, 'event' => $event] = $this->fixture();
+
+        $pembuatLain = $this->createAdmin('Admin Dispora Provinsi', ['kab_kota_id' => null]);
+        $event->forceFill(['created_by' => $pembuatLain->id])->save();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $response = $this->actAs($adminA)->get("/admin/events/{$event->id}/peserta");
+        $response->assertStatus(200);
+
+        // Mengelola peserta tidak lagi bergantung pada kepemilikan master Event.
+        $response->assertSee('Tambah Peserta');
+    }
+
+    public function test_admin_bukan_pembuat_event_dapat_menambah_peserta_wilayahnya()
+    {
+        ['kabA' => $kabA, 'event' => $event, 'cabor' => $cabor, 'orangA' => $orangA] = $this->fixture();
+
+        $pembuatLain = $this->createAdmin('Admin Dispora Provinsi', ['kab_kota_id' => null]);
+        $event->forceFill(['created_by' => $pembuatLain->id])->save();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [[
+                'event_id' => $event->id,
+                'cabor_id' => $cabor->id,
+                'medali' => 'emas',
+                'prestasi' => 'Ditambah admin bukan pembuat event',
+            ]],
+        ])->assertStatus(201);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'prestasi' => 'Ditambah admin bukan pembuat event',
+            'kab_kota_id' => $kabA->id,
+        ]);
+    }
+
+    public function test_admin_tidak_dapat_membuka_halaman_peserta_event_di_luar_jangkauan()
+    {
+        ['kabA' => $kabA, 'kabB' => $kabB] = $this->fixture();
+
+        $jenis = Jenis::where('nama', 'Olahraga Prestasi')->firstOrFail();
+        $skala = Skala::where('nama', 'Daerah')->firstOrFail();
+
+        $eventDiB = Event::create([
+            'nama' => 'Kejuaraan Daerah Malang',
+            'jenis_id' => $jenis->id,
+            'kab_kota_id' => $kabB->id,
+            'skala_id' => $skala->id,
+            'penyelenggara' => 'Dispora Malang',
+            'tanggal_mulai' => now(),
+            'tanggal_selesai' => now()->addDays(2),
+        ]);
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        // Event di luar jangkauan tetap tersaring TenancyScope.
+        $this->actAs($adminA)
+            ->get("/admin/events/{$eventDiB->id}/peserta")
+            ->assertStatus(404);
+    }
+
+    public function test_riwayat_peserta_luar_kewenangan_tidak_menampilkan_data_orang()
+    {
+        ['kabA' => $kabA, 'kabB' => $kabB, 'event' => $event, 'cabor' => $cabor] = $this->fixture();
+
+        $orangB = Orang::create([
+            'nama' => 'Atlet Malang',
+            'domisili_id' => $kabB->id,
+            'is_active' => true,
+        ]);
+
+        $riwayatB = RiwayatEvent::create([
+            'event_id' => $event->id,
+            'cabor_id' => $cabor->id,
+            'orang_id' => $orangB->id,
+            'kab_kota_id' => $kabB->id,
+            'medali' => 'emas',
+            'prestasi' => 'Peserta wilayah lain',
+        ]);
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        // Daftar riwayat event memuat baris tersebut, tetapi relasi orang
+        // ter-scope sehingga UI tidak menampilkan kontrol edit/hapus untuknya.
+        $baris = collect($this->actAs($adminA)->getJson("/api/v1/events/{$event->id}/riwayat")->json())
+            ->firstWhere('id', $riwayatB->id);
+
+        $this->assertNotNull($baris, 'Baris riwayat event tetap terlihat pada daftar event.');
+        $this->assertNull($baris['orang'], 'Data peserta di luar kewenangan tidak boleh ikut terkirim.');
+
+        // Backend tetap menjadi penentu: mutasi langsung tetap ditolak.
+        $this->actAs($adminA)
+            ->putJson("/api/v1/riwayat-event/{$riwayatB->id}", ['medali' => 'perak'])
+            ->assertStatus(404);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatB->id,
+            'medali' => 'emas',
+        ]);
+    }
+
+    /**
+     * Sumber jaminan mutasi riwayat adalah middleware `readonly`
+     * (routes/api.php: POST orang/{orang}/riwayat serta grup PUT/DELETE
+     * riwayat-event) yang memblokir setiap role berawalan Kepala/Ketua.
+     * Proyek ini tidak memakai permission Spatie, hanya role, sehingga kondisi
+     * UI memakai aturan yang sama persis — dan berlaku untuk role eksekutif
+     * mana pun, bukan hanya Kepala Dinas.
+     */
+    public function test_role_eksekutif_lain_tanpa_hak_mutasi_juga_tidak_mendapat_kontrol()
+    {
+        ['kabA' => $kabA, 'event' => $event, 'cabor' => $cabor, 'orangA' => $orangA] = $this->fixture();
+
+        $ketuaKoni = $this->createAdmin('Ketua Koni Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($ketuaKoni)
+            ->get("/admin/events/{$event->id}/peserta")
+            ->assertStatus(200)
+            ->assertDontSee('Tambah Peserta');
+
+        // Backend tetap penentu: mutasi ditolak walau UI dilewati.
+        $this->actAs($ketuaKoni)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [[
+                'event_id' => $event->id,
+                'cabor_id' => $cabor->id,
+                'medali' => 'emas',
+                'prestasi' => 'Percobaan role eksekutif',
+            ]],
+        ])->assertStatus(403);
+
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Percobaan role eksekutif']);
+    }
+
+    public function test_event_lintas_wilayah_yang_terjangkau_tetap_dapat_dikelola()
+    {
+        ['kabA' => $kabA, 'kabB' => $kabB, 'cabor' => $cabor, 'orangA' => $orangA] = $this->fixture();
+
+        $jenis = Jenis::where('nama', 'Olahraga Prestasi')->firstOrFail();
+        $skalaNasional = Skala::where('nama', 'Nasional')->firstOrFail();
+
+        // Digelar di wilayah lain, tetapi skalanya membuatnya terjangkau akun A.
+        $eventNasionalDiB = Event::create([
+            'nama' => 'Kejurnas di Malang',
+            'jenis_id' => $jenis->id,
+            'kab_kota_id' => $kabB->id,
+            'skala_id' => $skalaNasional->id,
+            'penyelenggara' => 'Panitia Nasional',
+            'tanggal_mulai' => now(),
+            'tanggal_selesai' => now()->addDays(2),
+        ]);
+        $eventNasionalDiB->cabors()->attach($cabor->id);
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        // Luar wilayah bukan berarti luar kewenangan.
+        $this->actAs($adminA)
+            ->get("/admin/events/{$eventNasionalDiB->id}/peserta")
+            ->assertStatus(200)
+            ->assertSee('Tambah Peserta');
+
+        $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [[
+                'event_id' => $eventNasionalDiB->id,
+                'cabor_id' => $cabor->id,
+                'medali' => 'emas',
+                'prestasi' => 'Peserta wilayah A di kejurnas',
+            ]],
+        ])->assertStatus(201);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'prestasi' => 'Peserta wilayah A di kejurnas',
+            'kab_kota_id' => $kabA->id,
+        ]);
+    }
+
+    public function test_kepala_dinas_tetap_read_only_walau_pembuat_event()
+    {
+        ['kabA' => $kabA, 'event' => $event] = $this->fixture();
+
+        $kepalaKab = $this->createAdmin('Kepala Dinas Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $event->forceFill(['created_by' => $kepalaKab->id])->save();
+
+        $this->actAs($kepalaKab)
+            ->get("/admin/events/{$event->id}/peserta")
+            ->assertStatus(200)
+            ->assertDontSee('Tambah Peserta');
     }
 }

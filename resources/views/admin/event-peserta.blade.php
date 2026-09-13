@@ -310,6 +310,14 @@ let kabKotaCache = [];
 // Kontingen yang tersimpan pada riwayat yang sedang dibuka (null saat tambah).
 let kontingenLama = null;
 
+// Kewenangan mengubah satu riwayat mengikuti kewenangan atas pesertanya.
+// Relasi orang dimuat dengan scope akun, jadi peserta di luar kewenangan
+// datang tanpa data orang. Ini hanya menyembunyikan kontrol; penolakan
+// sebenarnya tetap dilakukan backend.
+function bolehKelolaRiwayat(r) {
+    return !!(r && r.orang && r.orang.id);
+}
+
 // true bila kontingen tersimpan berasal dari wilayah lain: nilainya ditampilkan
 // sebagai informasi read-only dan tidak ikut dikirim saat menyimpan.
 function kontingenTerkunci() {
@@ -383,10 +391,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return '<span class="text-muted">-</span>';
             }},
             { data:null, orderable:false, className:'text-end', render:(d,t,r)=>`
-                ${!@json($isReadOnly) ? `
+                ${(!@json($isReadOnly) && bolehKelolaRiwayat(r)) ? `
                 <button class="btn btn-sm btn-outline-primary" onclick="editPeserta(${r.id})" title="Edit"><i class="bi bi-pencil"></i></button>
                 <button class="btn btn-sm btn-outline-danger" onclick="deletePeserta(${r.id})" title="Hapus"><i class="bi bi-trash"></i></button>
-                ` : ''}
+                ` : `<span class="text-muted small" title="Peserta ini di luar kewenangan akun Anda">—</span>`}
             `}
         ],
         drawCallback: function() {
