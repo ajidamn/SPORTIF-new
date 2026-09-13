@@ -7,11 +7,14 @@ use App\Models\Event;
 use App\Models\LogSistem;
 use App\Models\Orang;
 use App\Models\RiwayatEvent;
+use App\Traits\KontingenRiwayatPolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class RiwayatEventController extends Controller
 {
+    use KontingenRiwayatPolicy;
+
     /**
      * Ownership check for a riwayat that is addressed directly by id.
      *
@@ -47,80 +50,6 @@ class RiwayatEventController extends Controller
 
         if (! Event::whereKey($eventId)->exists()) {
             abort(403, 'Unauthorized access to this event.');
-        }
-    }
-
-    /**
-     * Contingent rules for creating a riwayat.
-     *
-     * `kab_kota_id` on a riwayat is the contingent the participant represented
-     * during the event, and it is what the medal recap is attributed to. A
-     * kab/kota account may only record its own contingent; when the field is
-     * absent or empty the account's own region is applied server-side as the
-     * documented default. Province accounts (kab_kota_id null) may record or
-     * correct any contingent.
-     *
-     * @return int|null value to persist
-     */
-    protected function resolveKontingenForCreate(array $item)
-    {
-        $wilayahAkun = auth()->user()?->kab_kota_id;
-        $kontingen = $item['kab_kota_id'] ?? null;
-
-        if (! $wilayahAkun) {
-            return $kontingen;
-        }
-
-        if ($kontingen === null || $kontingen === '') {
-            return $wilayahAkun;
-        }
-
-        if ((int) $kontingen !== (int) $wilayahAkun) {
-            abort(403, 'Kontingen hanya boleh diisi wilayah akun Anda. Ajukan aduan koreksi kontingen kepada Admin Dispora Provinsi untuk wilayah lain.');
-        }
-
-        return (int) $kontingen;
-    }
-
-    /**
-     * Contingent rules for updating a riwayat.
-     *
-     * A kab/kota account may only move a contingent to its own region, and only
-     * when the stored value is not already another region's contingent —
-     * historical records belonging to another contingent are corrected by an
-     * Admin Dispora Provinsi through an aduan, never taken over here. Clearing
-     * the contingent to NULL is refused. An absent field, or the stored value
-     * sent again, is not a change of attribution.
-     */
-    protected function authorizeKontingenChange(RiwayatEvent $riwayatEvent, array $data): void
-    {
-        $wilayahAkun = auth()->user()?->kab_kota_id;
-
-        if (! $wilayahAkun || ! array_key_exists('kab_kota_id', $data)) {
-            return;
-        }
-
-        $tujuan = $data['kab_kota_id'];
-        $lama = $riwayatEvent->kab_kota_id;
-
-        if ($tujuan !== null && $lama !== null && (int) $tujuan === (int) $lama) {
-            return;
-        }
-
-        if ($tujuan === null) {
-            if ($lama === null) {
-                return;
-            }
-
-            abort(403, 'Kontingen tidak dapat dikosongkan. Ajukan aduan koreksi kontingen kepada Admin Dispora Provinsi.');
-        }
-
-        if ($lama !== null && (int) $lama !== (int) $wilayahAkun) {
-            abort(403, 'Riwayat ini tercatat untuk kontingen wilayah lain. Koreksi hanya dapat dilakukan Admin Dispora Provinsi melalui aduan.');
-        }
-
-        if ((int) $tujuan !== (int) $wilayahAkun) {
-            abort(403, 'Kontingen hanya boleh diubah menjadi wilayah akun Anda. Ajukan aduan koreksi kontingen kepada Admin Dispora Provinsi untuk wilayah lain.');
         }
     }
 

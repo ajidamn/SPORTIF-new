@@ -29,7 +29,10 @@
                     <h5 class="mb-0 fw-bold text-dark"><i class="bi bi-people-fill me-2 text-primary"></i>Daftar Peserta & Hasil</h5>
                     <div class="d-flex gap-2">
                         @if(!$isReadOnly)
-                        <button class="btn btn-outline-success btn-sm px-3 rounded-pill shadow-sm" onclick="openImportModal()">
+                        {{-- Impor dinonaktifkan sementara sampai pencocokan NIK tersedia (B-11);
+                             backend juga menolak permintaan langsung. --}}
+                        <button class="btn btn-outline-secondary btn-sm px-3 rounded-pill shadow-sm" disabled
+                                title="Impor riwayat sementara belum tersedia. Silakan gunakan Tambah Peserta.">
                             <i class="bi bi-file-earmark-arrow-up me-1"></i>Import
                         </button>
                         @endif
@@ -178,6 +181,7 @@
     </div>
 </div>
 
+@if(!$isReadOnly)
 <!-- Modal Import Excel -->
 <div class="modal fade" id="importModal" tabindex="-1">
     <div class="modal-dialog modal-lg">
@@ -187,6 +191,9 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <div class="modal-body p-4">
+                <div class="alert alert-warning">
+                    <i class="bi bi-exclamation-triangle me-1"></i>Impor riwayat sementara belum tersedia. Silakan gunakan Tambah Peserta.
+                </div>
                 <div class="alert alert-info border-0 shadow-sm d-flex align-items-center mb-3">
                     <i class="bi bi-info-circle-fill fs-4 me-3"></i>
                     <div>
@@ -287,6 +294,7 @@
         </div>
     </div>
 </div>
+@endif
 
 @endsection
 

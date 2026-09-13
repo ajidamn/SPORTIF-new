@@ -10,6 +10,7 @@ use App\Models\Orang;
 use App\Models\RiwayatEvent;
 use App\Models\User;
 use App\Models\EventEditLog;
+use App\Traits\KontingenRiwayatPolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
@@ -22,6 +23,8 @@ use App\Notifications\EventCreatedNotification;
 
 class EventController extends Controller
 {
+    use KontingenRiwayatPolicy;
+
     // ── CRUD Event ───────────────────────────────────────────
 
     public function index(Request $request)
@@ -426,7 +429,30 @@ class EventController extends Controller
         );
     }
 
+    /**
+     * Import riwayat — DINONAKTIFKAN SEMENTARA.
+     *
+     * Peserta hanya boleh ditentukan lewat NIK, dan pencocokan NIK belum
+     * tersedia karena kolomnya terenkripsi tanpa blind index (B-11). Nama tidak
+     * boleh dipakai sebagai penentu identitas, sehingga tidak ada cara aman
+     * menetapkan orang_id pada berkas impor. Permintaan langsung pun ditolak
+     * tanpa menyentuh database; input manual tetap tersedia.
+     */
     public function importRiwayat(Request $request, Event $event)
+    {
+        abort(503, 'Impor riwayat sementara belum tersedia. Silakan gunakan Tambah Peserta.');
+    }
+
+    /**
+     * Pemrosesan berkas impor — belum dipakai sampai B-11 selesai.
+     *
+     * Dipertahankan agar aturan otorisasi yang sudah disepakati tidak hilang:
+     * event tujuan mengikuti route binding yang ter-scope, peserta ditentukan
+     * hanya lewat NIK, kontingen mengikuti KontingenRiwayatPolicy, dan setiap
+     * kegagalan validasi baris membatalkan seluruh berkas sebelum ada
+     * penyimpanan. Belum diuji karena endpoint publiknya dinonaktifkan.
+     */
+    private function prosesImporRiwayat(Request $request, Event $event)
     {
         $request->validate([
             'file' => 'required|file|mimes:xlsx,xls,csv|max:5120',
@@ -441,27 +467,27 @@ class EventController extends Controller
         $dataRows = array_slice($rows[0], 1);
 
         $berhasil = 0;
-        $gagal    = [];
+        $siap     = [];
         $kabKotaCache = \App\Models\KabKota::pluck('id', 'name')->mapWithKeys(fn($id, $name) => [strtolower(trim($name)) => $id])->toArray();
 
+        // Pass 1 — seluruh baris diperiksa sebelum ada penyimpanan. Setiap
+        // kegagalan validasi membatalkan seluruh berkas, sehingga tidak pernah
+        // ada simpanan parsial.
         foreach ($dataRows as $idx => $row) {
             $line = $idx + 2;
             $map  = array_combine($headers, array_pad($row, count($headers), null));
 
-            $nik  = trim((string)($map['nik'] ?? ''));
-            $nama = trim((string)($map['nama'] ?? ''));
+            $nik = trim((string)($map['nik'] ?? ''));
 
-            $orang = null;
-            if ($nik) $orang = Orang::where('nik', $nik)->first();
-            if (!$orang && $nama) $orang = Orang::where('nama', $nama)->first();
+            // Identitas peserta hanya ditentukan lewat NIK; nama tidak pernah
+            // menjadi penentu orang_id. Lookup mengikuti scope akses Orang.
+            $orang = $nik ? Orang::where('nik', $nik)->first() : null;
 
             if (!$orang) {
-                $gagal[] = [
-                    'baris'  => $line,
-                    'data'   => ['nik' => $nik, 'nama' => $nama],
-                    'alasan' => 'Orang tidak ditemukan di sistem (NIK/Nama belum terdaftar)',
-                ];
-                continue;
+                // Satu alasan seragam: tidak boleh terbaca apakah peserta ada
+                // di sistem tetapi berada di luar kewenangan akun. NIK tidak
+                // pernah dikembalikan pada pesan.
+                abort(422, "Baris {$line}: peserta tidak dapat diproses. Periksa NIK pada baris tersebut atau hubungi Admin Dispora Provinsi.");
             }
 
             // Cari Kontingen Kab/Kota
@@ -470,12 +496,7 @@ class EventController extends Controller
             if ($kontingenNama) {
                 $kabKotaId = $kabKotaCache[strtolower($kontingenNama)] ?? null;
                 if (!$kabKotaId) {
-                    $gagal[] = [
-                        'baris'  => $line,
-                        'data'   => ['nama' => $nama, 'kontingen' => $kontingenNama],
-                        'alasan' => "Kontingen Kab/Kota '{$kontingenNama}' tidak valid/tidak ditemukan",
-                    ];
-                    continue;
+                    abort(422, "Baris {$line}: kontingen Kab/Kota '{$kontingenNama}' tidak dikenali.");
                 }
             }
 
@@ -496,7 +517,16 @@ class EventController extends Controller
                 catch (\Throwable) { $tanggal = null; }
             }
 
-            RiwayatEvent::create([
+            // Aturan kontingen yang sama dengan input manual (trait
+            // KontingenRiwayatPolicy): akun kab/kota hanya boleh kontingen
+            // wilayahnya, kontingen kosong memakai wilayah akun, dan kontingen
+            // wilayah lain menolak seluruh impor dengan menyebut nomor baris.
+            $kabKotaId = $this->resolveKontingenForCreate(
+                ['kab_kota_id' => $kabKotaId],
+                "Baris {$line}"
+            );
+
+            $siap[] = [
                 'event_id'  => $event->id,
                 'orang_id'  => $orang->id,
                 'cabor_id'  => $cabor?->id,
@@ -506,18 +536,22 @@ class EventController extends Controller
                 'medali'    => $medali,
                 'tanggal'   => $tanggal,
                 'keterangan'=> trim((string)($map['keterangan'] ?? '')) ?: null,
-            ]);
-
-            $berhasil++;
+            ];
         }
 
-        LogSistem::catat('IMPORT', 'RiwayatEvent', "Import riwayat event '{$event->nama}': {$berhasil} berhasil, " . count($gagal) . " gagal");
+        // Pass 2 — penyimpanan dalam satu transaksi.
+        DB::transaction(function () use ($siap, &$berhasil) {
+            foreach ($siap as $baris) {
+                RiwayatEvent::create($baris);
+                $berhasil++;
+            }
+        });
+
+        LogSistem::catat('IMPORT', 'RiwayatEvent', "Import riwayat event '{$event->nama}': {$berhasil} baris");
 
         return response()->json([
             'total'    => count($dataRows),
             'berhasil' => $berhasil,
-            'gagal'    => count($gagal),
-            'detail_gagal' => array_slice($gagal, 0, 100),
         ]);
     }
 
