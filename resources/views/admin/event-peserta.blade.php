@@ -135,6 +135,16 @@
                             <select class="form-select shadow-sm" id="pesertaKabKota">
                                 <option value="">— Opsional (Pilih Kab/Kota) —</option>
                             </select>
+                            <input type="text" class="form-control shadow-sm bg-light d-none" id="kontingenHistoris" readonly>
+                            <div id="kontingenHint" class="form-text text-muted small d-none">
+                                <i class="bi bi-info-circle me-1"></i>Akun Anda hanya dapat mencatat kontingen wilayah sendiri.
+                                Untuk koreksi kontingen wilayah lain, ajukan aduan kepada Admin Dispora Provinsi.
+                            </div>
+                            <div id="kontingenAduan" class="form-text text-warning small d-none">
+                                <i class="bi bi-exclamation-triangle me-1"></i>Riwayat ini tercatat untuk kontingen wilayah lain dan
+                                ditampilkan sebagai informasi. Nilainya tidak ikut berubah saat Anda menyimpan perubahan medali atau
+                                field lain. Untuk mengoreksi kontingen, ajukan aduan kepada Admin Dispora Provinsi.
+                            </div>
                         </div>
                         <div class="col-md-4">
                             <label class="form-label fw-semibold">Prestasi</label>
@@ -284,8 +294,41 @@
 <script>
 const eventId = {{ $event->id }};
 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+// Akun kab/kota hanya boleh mencatat kontingen wilayahnya sendiri; koreksi
+// kontingen wilayah lain diajukan lewat aduan ke Admin Dispora Provinsi.
+const wilayahAkun = {{ auth()->user()?->kab_kota_id ? (int) auth()->user()->kab_kota_id : 'null' }};
 let dt = null;
 let kabKotaCache = [];
+// Kontingen yang tersimpan pada riwayat yang sedang dibuka (null saat tambah).
+let kontingenLama = null;
+
+// true bila kontingen tersimpan berasal dari wilayah lain: nilainya ditampilkan
+// sebagai informasi read-only dan tidak ikut dikirim saat menyimpan.
+function kontingenTerkunci() {
+    return !!(wilayahAkun && kontingenLama && Number(kontingenLama) !== Number(wilayahAkun));
+}
+
+function terapkanTampilanKontingen(namaLama) {
+    const sel = document.getElementById('pesertaKabKota');
+    const historis = document.getElementById('kontingenHistoris');
+    const hint = document.getElementById('kontingenHint');
+    const aduan = document.getElementById('kontingenAduan');
+
+    if(kontingenTerkunci()) {
+        sel.classList.add('d-none');
+        historis.classList.remove('d-none');
+        historis.value = namaLama || 'Kontingen wilayah lain';
+        hint.classList.add('d-none');
+        aduan.classList.remove('d-none');
+        return;
+    }
+
+    sel.classList.remove('d-none');
+    historis.classList.add('d-none');
+    aduan.classList.add('d-none');
+    if(wilayahAkun) hint.classList.remove('d-none');
+    sel.value = kontingenLama || (wilayahAkun || '');
+}
 
 document.addEventListener('DOMContentLoaded', async () => {
     // Load Kab/Kota cache for dropdown and references
@@ -296,9 +339,18 @@ document.addEventListener('DOMContentLoaded', async () => {
         const refContainer = document.getElementById('refKabKota');
         let refHtml = '';
         kabKotaCache.forEach(k => {
-            sel.add(new Option(k.name, k.id));
+            // Dropdown mengikuti kewenangan akun; pembatasan sebenarnya tetap
+            // ditegakkan di server.
+            if(!wilayahAkun || Number(k.id) === Number(wilayahAkun)) {
+                sel.add(new Option(k.name, k.id));
+            }
             refHtml += `<span class="badge bg-secondary me-1 mb-1">${k.name}</span>`;
         });
+        if(wilayahAkun) {
+            sel.value = wilayahAkun;
+            const hint = document.getElementById('kontingenHint');
+            if(hint) hint.classList.remove('d-none');
+        }
         if(refContainer) refContainer.innerHTML = refHtml;
     } catch(e) {
         if(document.getElementById('refKabKota')) document.getElementById('refKabKota').innerHTML = '<span class="text-danger">Gagal memuat</span>';
@@ -386,6 +438,8 @@ function openPesertaModal() {
     document.getElementById('pesertaOrangId').value = '';
     document.getElementById('pesertaSelected').innerHTML = '';
     document.getElementById('pesertaSearch').disabled = false;
+    kontingenLama = null;
+    terapkanTampilanKontingen(null);
     new bootstrap.Modal(document.getElementById('pesertaModal')).show();
 }
 
@@ -401,7 +455,8 @@ async function editPeserta(id) {
     
     document.getElementById('pesertaCabor').value = r.cabor_id || '';
     document.getElementById('pesertaKategori').value = r.kategori || '';
-    document.getElementById('pesertaKabKota').value = r.kab_kota_id || '';
+    kontingenLama = r.kab_kota_id || null;
+    terapkanTampilanKontingen(r.kab_kota?.name || null);
     document.getElementById('pesertaPrestasi').value = r.prestasi || '';
     document.getElementById('pesertaMedali').value = r.medali || '-';
     document.getElementById('pesertaTanggal').value = r.tanggal || '';
@@ -413,21 +468,30 @@ async function editPeserta(id) {
 async function savePeserta(e) {
     e.preventDefault();
     const id = document.getElementById('riwayatId').value;
+    const orangId = document.getElementById('pesertaOrangId').value;
     const payload = {
-        orang_id: document.getElementById('pesertaOrangId').value,
         event_id: eventId,
         cabor_id: document.getElementById('pesertaCabor').value,
         kategori: document.getElementById('pesertaKategori').value,
-        kab_kota_id: document.getElementById('pesertaKabKota').value,
         prestasi: document.getElementById('pesertaPrestasi').value,
         medali: document.getElementById('pesertaMedali').value,
         tanggal: document.getElementById('pesertaTanggal').value,
         waktu: document.getElementById('pesertaWaktu').value,
     };
-    
-    const url = id ? `/api/v1/riwayat-event/${id}` : `/api/v1/events/${eventId}/riwayat/batch`;
+
+    // Kontingen wilayah lain tidak pernah ikut dikirim: nilainya dipertahankan
+    // server. Kontingen kosong pada akun kab/kota diisi wilayah akun oleh server.
+    if(!kontingenTerkunci()) {
+        const kontingen = document.getElementById('pesertaKabKota').value;
+        if(kontingen) payload.kab_kota_id = Number(kontingen);
+    }
+
+    // Create memakai endpoint riwayat milik Orang: satu transaksi untuk seluruh
+    // item, dengan pemeriksaan kepemilikan peserta, akses event, kontingen,
+    // readonly, dan audit LogSistem.
+    const url = id ? `/api/v1/riwayat-event/${id}` : `/api/v1/orang/${orangId}/riwayat`;
     const method = id ? 'PUT' : 'POST';
-    const body = id ? payload : {riwayats: [payload]}; // Batch API for create
+    const body = id ? payload : {items: [payload]};
     
     const btn = document.getElementById('btnSave');
     btn.disabled = true;
@@ -445,7 +509,14 @@ async function savePeserta(e) {
             document.getElementById('pesertaSelected').innerHTML = '';
             dt.ajax.reload();
         } else {
-            alert(res.message || 'Gagal menyimpan');
+            // Tampilkan alasan penolakan dari server (mis. aturan kontingen)
+            // agar pengguna tahu harus mengajukan aduan koreksi.
+            let pesan = 'Gagal menyimpan';
+            try {
+                const body = await res.json();
+                pesan = body.message || pesan;
+            } catch(e) { /* respons tanpa JSON */ }
+            alert(pesan);
         }
     } catch(err) {
         alert('Terjadi kesalahan jaringan');

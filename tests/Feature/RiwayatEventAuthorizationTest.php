@@ -501,6 +501,225 @@ class RiwayatEventAuthorizationTest extends TestCase
         $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Input kepala dinas']);
     }
 
+    // ─────────────────────────────────────────────────────────────
+    //  B-15 — kewenangan atas kontingen yang diwakili
+    // ─────────────────────────────────────────────────────────────
+
+    public function test_create_with_own_kontingen_is_accepted()
+    {
+        ['kabA' => $kabA, 'orangA' => $orangA, 'eventDiA' => $eventDiA] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [
+                ['event_id' => $eventDiA->id, 'kab_kota_id' => $kabA->id, 'medali' => 'emas', 'prestasi' => 'Kontingen sendiri'],
+            ],
+        ])->assertStatus(201);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'prestasi' => 'Kontingen sendiri',
+            'kab_kota_id' => $kabA->id,
+        ]);
+    }
+
+    public function test_create_without_kontingen_defaults_to_account_region()
+    {
+        ['kabA' => $kabA, 'orangA' => $orangA, 'eventDiA' => $eventDiA] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [
+                ['event_id' => $eventDiA->id, 'medali' => 'perak', 'prestasi' => 'Tanpa kontingen dikirim'],
+            ],
+        ])->assertStatus(201);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'prestasi' => 'Tanpa kontingen dikirim',
+            'kab_kota_id' => $kabA->id,
+        ]);
+    }
+
+    public function test_create_with_other_region_kontingen_is_rejected()
+    {
+        [
+            'kabA' => $kabA,
+            'kabB' => $kabB,
+            'orangA' => $orangA,
+            'eventDiA' => $eventDiA,
+        ] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [
+                ['event_id' => $eventDiA->id, 'kab_kota_id' => $kabB->id, 'medali' => 'emas', 'prestasi' => 'Kontingen wilayah lain'],
+            ],
+        ])->assertStatus(403);
+
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Kontingen wilayah lain']);
+    }
+
+    public function test_create_multi_item_with_one_forbidden_kontingen_saves_nothing()
+    {
+        [
+            'kabA' => $kabA,
+            'kabB' => $kabB,
+            'orangA' => $orangA,
+            'eventDiA' => $eventDiA,
+        ] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [
+                ['event_id' => $eventDiA->id, 'kab_kota_id' => $kabA->id, 'medali' => 'emas', 'prestasi' => 'Campuran kontingen sah'],
+                ['event_id' => $eventDiA->id, 'kab_kota_id' => $kabB->id, 'medali' => 'perak', 'prestasi' => 'Campuran kontingen terlarang'],
+            ],
+        ])->assertStatus(403);
+
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Campuran kontingen sah']);
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Campuran kontingen terlarang']);
+    }
+
+    public function test_update_kontingen_to_other_region_is_rejected()
+    {
+        ['kabA' => $kabA, 'kabB' => $kabB, 'riwayatA' => $riwayatA] = $this->fixture();
+
+        $riwayatA->forceFill(['kab_kota_id' => $kabA->id])->save();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+            'kab_kota_id' => $kabB->id,
+            'medali' => 'emas',
+        ])->assertStatus(403);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'kab_kota_id' => $kabA->id,
+            'medali' => 'perak',
+        ]);
+    }
+
+    public function test_update_clearing_kontingen_to_null_is_rejected()
+    {
+        ['kabA' => $kabA, 'riwayatA' => $riwayatA] = $this->fixture();
+
+        $riwayatA->forceFill(['kab_kota_id' => $kabA->id])->save();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+            'kab_kota_id' => null,
+            'medali' => 'emas',
+        ])->assertStatus(403);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'kab_kota_id' => $kabA->id,
+            'medali' => 'perak',
+        ]);
+    }
+
+    public function test_kab_kota_admin_cannot_take_over_other_contingent_record()
+    {
+        ['kabA' => $kabA, 'kabB' => $kabB, 'riwayatA' => $riwayatA] = $this->fixture();
+
+        // Riwayat milik peserta wilayah A, tetapi tercatat mewakili kontingen B.
+        $riwayatA->forceFill(['kab_kota_id' => $kabB->id])->save();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+            'kab_kota_id' => $kabA->id,
+        ])->assertStatus(403);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'kab_kota_id' => $kabB->id,
+        ]);
+    }
+
+    public function test_update_without_kontingen_field_keeps_stored_value()
+    {
+        ['kabA' => $kabA, 'kabB' => $kabB, 'riwayatA' => $riwayatA] = $this->fixture();
+
+        // Kontingen wilayah lain pada riwayat peserta wilayah A: edit medali
+        // tetap sah dan tidak boleh menimpa kontingen lama.
+        $riwayatA->forceFill(['kab_kota_id' => $kabB->id])->save();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+            'medali' => 'emas',
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'kab_kota_id' => $kabB->id,
+            'medali' => 'emas',
+        ]);
+    }
+
+    public function test_resending_same_kontingen_is_not_a_change()
+    {
+        ['kabA' => $kabA, 'riwayatA' => $riwayatA] = $this->fixture();
+
+        $riwayatA->forceFill(['kab_kota_id' => $kabA->id])->save();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+            'kab_kota_id' => $kabA->id,
+            'medali' => 'emas',
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'kab_kota_id' => $kabA->id,
+            'medali' => 'emas',
+        ]);
+    }
+
+    public function test_admin_provinsi_can_correct_kontingen_across_regions()
+    {
+        ['kabB' => $kabB, 'riwayatA' => $riwayatA, 'kabA' => $kabA] = $this->fixture();
+
+        $riwayatA->forceFill(['kab_kota_id' => $kabA->id])->save();
+
+        $adminProv = $this->createAdmin('Admin Dispora Provinsi', ['kab_kota_id' => null]);
+
+        $this->actAs($adminProv)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+            'kab_kota_id' => $kabB->id,
+        ])->assertStatus(200);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'kab_kota_id' => $kabB->id,
+        ]);
+    }
+
+    public function test_kepala_dinas_cannot_change_kontingen()
+    {
+        ['kabA' => $kabA, 'riwayatA' => $riwayatA] = $this->fixture();
+
+        $riwayatA->forceFill(['kab_kota_id' => $kabA->id])->save();
+
+        $kepalaKab = $this->createAdmin('Kepala Dinas Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $this->actAs($kepalaKab)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
+            'kab_kota_id' => $kabA->id,
+            'medali' => 'emas',
+        ])->assertStatus(403);
+
+        $this->assertDatabaseHas('riwayat_event', [
+            'id' => $riwayatA->id,
+            'medali' => 'perak',
+        ]);
+    }
+
     public function test_soft_deleted_event_is_rejected_as_new_target()
     {
         [
