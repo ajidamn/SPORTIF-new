@@ -322,12 +322,15 @@ class EventPesertaFormContractTest extends TestCase
             ->assertStatus(404);
     }
 
-    public function test_riwayat_peserta_luar_kewenangan_tidak_menampilkan_data_orang()
+    public function test_riwayat_peserta_lintas_domisili_menampilkan_nama_tanpa_identitas_sensitif()
     {
         ['kabA' => $kabA, 'kabB' => $kabB, 'event' => $event, 'cabor' => $cabor] = $this->fixture();
 
         $orangB = Orang::create([
             'nama' => 'Atlet Malang',
+            'nik' => '3573010101990009',
+            'telp' => '081234567890',
+            'alamat' => 'Jalan Rahasia 1',
             'domisili_id' => $kabB->id,
             'is_active' => true,
         ]);
@@ -343,13 +346,22 @@ class EventPesertaFormContractTest extends TestCase
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
 
-        // Daftar riwayat event memuat baris tersebut, tetapi relasi orang
-        // ter-scope sehingga UI tidak menampilkan kontrol edit/hapus untuknya.
-        $baris = collect($this->actAs($adminA)->getJson("/api/v1/events/{$event->id}/riwayat")->json())
-            ->firstWhere('id', $riwayatB->id);
+        $response = $this->actAs($adminA)->getJson("/api/v1/events/{$event->id}/riwayat");
+        $baris = collect($response->json())->firstWhere('id', $riwayatB->id);
 
         $this->assertNotNull($baris, 'Baris riwayat event tetap terlihat pada daftar event.');
-        $this->assertNull($baris['orang'], 'Data peserta di luar kewenangan tidak boleh ikut terkirim.');
+        // Nama peserta lintas domisili ditampilkan…
+        $this->assertEquals('Atlet Malang', $baris['peserta']['nama']);
+        // …tetapi identitas sensitif tidak pernah ikut terkirim.
+        $isi = $response->content();
+        $this->assertStringNotContainsString('3573010101990009', $isi);
+        $this->assertStringNotContainsString('081234567890', $isi);
+        $this->assertStringNotContainsString('Jalan Rahasia 1', $isi);
+        $this->assertArrayNotHasKey('orang', $baris);
+        // Hak edit/hapus tetap tertutup untuk peserta lintas domisili.
+        $this->assertFalse($baris['dapat_dikelola']);
+        // Kontingen sudah terisi wilayah lain → tidak boleh diajukan koreksi.
+        $this->assertFalse($baris['dapat_diajukan_koreksi']);
 
         // Backend tetap menjadi penentu: mutasi langsung tetap ditolak.
         $this->actAs($adminA)
@@ -434,6 +446,117 @@ class EventPesertaFormContractTest extends TestCase
             'prestasi' => 'Peserta wilayah A di kejurnas',
             'kab_kota_id' => $kabA->id,
         ]);
+    }
+
+    public function test_halaman_peserta_memakai_flag_terpisah_dan_tanpa_nik()
+    {
+        $source = $this->viewSource();
+
+        // Tiga keputusan dipisahkan dan datang dari server.
+        $this->assertStringContainsString('dapat_dikelola', $source);
+        $this->assertStringContainsString('dapat_diajukan_koreksi', $source);
+        // Nama peserta memakai proyeksi terbatas, bukan objek Orang + NIK.
+        $this->assertStringContainsString("data:'peserta.nama'", $source);
+        $this->assertStringNotContainsString('r.orang?.nik', $source);
+        $this->assertStringNotContainsString("v||'?'", $source);
+    }
+
+    public function test_data_lama_tanpa_kontingen_dapat_diajukan_lintas_domisili()
+    {
+        ['kabA' => $kabA, 'kabB' => $kabB, 'event' => $event, 'cabor' => $cabor] = $this->fixture();
+
+        $orangB = Orang::create([
+            'nama' => 'Atlet Lama Malang',
+            'domisili_id' => $kabB->id,
+            'is_active' => true,
+        ]);
+
+        // Riwayat lama: kontingen belum pernah ditetapkan.
+        $riwayatLama = RiwayatEvent::create([
+            'event_id' => $event->id,
+            'cabor_id' => $cabor->id,
+            'orang_id' => $orangB->id,
+            'kab_kota_id' => null,
+            'medali' => 'emas',
+            'prestasi' => 'Data lama',
+        ]);
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $baris = collect($this->actAs($adminA)->getJson("/api/v1/events/{$event->id}/riwayat")->json())
+            ->firstWhere('id', $riwayatLama->id);
+
+        $this->assertEquals('Atlet Lama Malang', $baris['peserta']['nama']);
+        // Boleh diajukan koreksi, tetapi tetap tidak boleh diedit/dihapus.
+        $this->assertTrue($baris['dapat_diajukan_koreksi']);
+        $this->assertFalse($baris['dapat_dikelola']);
+
+        // Dan backend benar-benar menolak mutasi langsungnya.
+        $this->actAs($adminA)
+            ->putJson("/api/v1/riwayat-event/{$riwayatLama->id}", ['medali' => 'perak'])
+            ->assertStatus(404);
+
+        $this->assertDatabaseHas('riwayat_event', ['id' => $riwayatLama->id, 'medali' => 'emas']);
+    }
+
+    public function test_role_non_dispora_tidak_mendapat_hak_ajukan_untuk_data_lama()
+    {
+        ['kabA' => $kabA, 'kabB' => $kabB, 'event' => $event, 'cabor' => $cabor] = $this->fixture();
+
+        $orangB = Orang::create([
+            'nama' => 'Atlet Lama Malang',
+            'domisili_id' => $kabB->id,
+            'is_active' => true,
+        ]);
+
+        $riwayatLama = RiwayatEvent::create([
+            'event_id' => $event->id,
+            'cabor_id' => $cabor->id,
+            'orang_id' => $orangB->id,
+            'kab_kota_id' => null,
+            'medali' => 'emas',
+            'prestasi' => 'Data lama',
+        ]);
+
+        // Akun non-read-only lain (bukan Admin Dispora Kab/Kota) tidak ikut
+        // mendapat perluasan hak pengajuan.
+        $adminOkp = $this->createAdmin('Admin OKP', ['kab_kota_id' => $kabA->id]);
+
+        // Halaman web diperiksa lebih dulu: request API menyetel guard sanctum
+        // sebagai default sehingga request web berikutnya di proses yang sama
+        // ikut memakainya.
+        $this->actAs($adminOkp)
+            ->get("/admin/aduan?riwayat_event_id={$riwayatLama->id}")
+            ->assertStatus(404);
+
+        $baris = collect($this->actAs($adminOkp)->getJson("/api/v1/events/{$event->id}/riwayat")->json())
+            ->firstWhere('id', $riwayatLama->id);
+
+        $this->assertFalse($baris['dapat_diajukan_koreksi']);
+    }
+
+    public function test_respons_publik_tidak_memuat_flag_kewenangan()
+    {
+        ['event' => $event, 'cabor' => $cabor, 'orangA' => $orangA] = $this->fixture();
+
+        RiwayatEvent::create([
+            'event_id' => $event->id,
+            'cabor_id' => $cabor->id,
+            'orang_id' => $orangA->id,
+            'kab_kota_id' => null,
+            'medali' => 'emas',
+            'prestasi' => 'Baris publik',
+        ]);
+
+        $response = $this->getJson("/api/v1/public/events/{$event->id}/riwayat");
+        $response->assertStatus(200);
+
+        $baris = collect($response->json())->firstWhere('prestasi', 'Baris publik');
+
+        $this->assertArrayNotHasKey('dapat_dikelola', $baris);
+        $this->assertArrayNotHasKey('dapat_diajukan_koreksi', $baris);
+        $this->assertArrayNotHasKey('orang', $baris);
+        $this->assertStringNotContainsString('nik', strtolower($response->content()));
     }
 
     public function test_kepala_dinas_tetap_read_only_walau_pembuat_event()

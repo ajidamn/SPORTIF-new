@@ -39,6 +39,32 @@
                     <span class="badge bg-info bg-opacity-10 text-info px-3 py-2">{{ $ticket->kategori }}</span>
                 </div>
 
+                @if($ticket->isKoreksiKontingen() && !empty($koreksi))
+                <div class="mb-4">
+                    <label class="text-muted small fw-semibold text-uppercase d-block mb-2">Permintaan Koreksi Kontingen</label>
+                    <div class="bg-white p-3 rounded-3 border">
+                        <div class="mb-1"><span class="text-muted small">Riwayat:</span> <strong>#{{ $koreksi['riwayat_id'] ?? '-' }}</strong></div>
+                        <div class="mb-1"><span class="text-muted small">Peserta:</span> <strong>{{ $koreksi['peserta_nama'] ?? 'Data peserta tidak tersedia' }}</strong></div>
+                        <div class="mb-1"><span class="text-muted small">Event:</span> <strong>{{ $koreksi['event_nama'] ?? '-' }}</strong></div>
+                        <div class="mb-1"><span class="text-muted small">Kontingen saat ini:</span> <strong>{{ $koreksi['kontingen_saat_ini'] ?? 'Belum ditetapkan' }}</strong></div>
+                        <div class="mb-1"><span class="text-muted small">Kontingen diminta:</span> <strong>{{ $koreksi['kontingen_diminta'] ?? '-' }}</strong></div>
+                        @if($koreksi['boleh_buka_event'])
+                        <a href="{{ route('admin.events.peserta', $koreksi['event_id']) }}" class="btn btn-outline-primary btn-sm mt-2">
+                            <i class="bi bi-box-arrow-up-right me-1"></i>Buka Peserta &amp; Medali
+                        </a>
+                        @else
+                        <div class="form-text text-muted small mt-2">
+                            Event terkait berada di luar jangkauan akun Anda atau sudah dihapus.
+                        </div>
+                        @endif
+                        <div class="form-text text-muted small mt-2">
+                            Koreksi dilakukan manual melalui halaman edit riwayat oleh Admin Dispora Provinsi.
+                            Tiket ini tidak mengubah data secara otomatis.
+                        </div>
+                    </div>
+                </div>
+                @endif
+
                 <div class="mb-4">
                     <label class="text-muted small fw-semibold text-uppercase d-block mb-2">Deskripsi Aduan</label>
                     <div class="bg-white p-3 rounded-3 border">

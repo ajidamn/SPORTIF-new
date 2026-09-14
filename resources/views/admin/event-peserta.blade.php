@@ -310,12 +310,17 @@ let kabKotaCache = [];
 // Kontingen yang tersimpan pada riwayat yang sedang dibuka (null saat tambah).
 let kontingenLama = null;
 
-// Kewenangan mengubah satu riwayat mengikuti kewenangan atas pesertanya.
-// Relasi orang dimuat dengan scope akun, jadi peserta di luar kewenangan
-// datang tanpa data orang. Ini hanya menyembunyikan kontrol; penolakan
-// sebenarnya tetap dilakukan backend.
+// Tiga keputusan berbeda, semuanya dihitung server dan hanya dipakai untuk
+// menampilkan kontrol. Penolakan sebenarnya tetap dilakukan backend.
+//  - nama peserta: selalu ditampilkan bila datanya tersedia
+//  - edit/hapus riwayat: kewenangan atas peserta
+//  - ajukan koreksi: termasuk data lama yang kontingennya belum terisi
 function bolehKelolaRiwayat(r) {
-    return !!(r && r.orang && r.orang.id);
+    return !!(r && r.dapat_dikelola);
+}
+
+function bolehAjukanKoreksi(r) {
+    return !!(r && r.dapat_diajukan_koreksi);
 }
 
 // true bila kontingen tersimpan berasal dari wilayah lain: nilainya ditampilkan
@@ -381,7 +386,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         },
         columns: [
             { data:null, render:(d,t,r,m)=>m.row+1, width:'40px' },
-            { data:'orang.nama', render:(v,t,r)=>`<strong>${v||'?'}</strong><br><small class="text-muted">${r.orang?.nik||''}</small>` },
+            // Nama peserta tampil untuk seluruh baris pada event yang boleh
+            // diakses; identitas lain (NIK/kontak) tidak dikirim server.
+            { data:'peserta.nama', defaultContent:'', render:(v,t,r)=> r.peserta
+                ? `<strong>${r.peserta.nama}</strong>`
+                : `<span class="text-muted fst-italic">Data peserta tidak tersedia</span>` },
             { data:'cabor.nama', render:(v,t,r)=>`<span class="badge bg-primary bg-opacity-10 text-primary">${v||'-'}</span><br><small class="text-muted">${r.kategori||'-'}</small>` },
             { data:'kab_kota.name', defaultContent:'<span class="text-muted">-</span>' },
             { data:'medali', render:v=>{
@@ -394,7 +403,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 ${(!@json($isReadOnly) && bolehKelolaRiwayat(r)) ? `
                 <button class="btn btn-sm btn-outline-primary" onclick="editPeserta(${r.id})" title="Edit"><i class="bi bi-pencil"></i></button>
                 <button class="btn btn-sm btn-outline-danger" onclick="deletePeserta(${r.id})" title="Hapus"><i class="bi bi-trash"></i></button>
-                ` : `<span class="text-muted small" title="Peserta ini di luar kewenangan akun Anda">—</span>`}
+                ` : ''}
+                ${(!@json($isReadOnly) && bolehAjukanKoreksi(r)) ? `
+                <a class="btn btn-sm btn-outline-warning" href="/admin/aduan?riwayat_event_id=${r.id}" title="Ajukan Koreksi Kontingen"><i class="bi bi-flag"></i></a>
+                ` : ''}
+                ${(@json($isReadOnly) || (!bolehKelolaRiwayat(r) && !bolehAjukanKoreksi(r))) ? `<span class="text-muted small" title="Tidak ada aksi yang tersedia untuk akun Anda">—</span>` : ''}
             `}
         ],
         drawCallback: function() {
@@ -465,7 +478,7 @@ async function editPeserta(id) {
     
     document.getElementById('riwayatId').value = r.id;
     document.getElementById('pesertaOrangId').value = r.orang_id;
-    document.getElementById('pesertaSearch').value = `${r.orang?.nama} (${r.orang?.nik||''})`;
+    document.getElementById('pesertaSearch').value = r.peserta?.nama || '';
     document.getElementById('pesertaSearch').disabled = true;
     document.getElementById('pesertaSelected').innerHTML = `<small class="text-success"><i class="bi bi-check-circle me-1"></i>Edit data untuk atlet ini</small>`;
     

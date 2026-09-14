@@ -294,12 +294,61 @@ class EventController extends Controller
         return response()->json(['message' => 'Event berhasil dihapus']);
     }
 
+    /**
+     * Daftar peserta & hasil sebuah Event.
+     *
+     * Nama peserta disajikan sebagai proyeksi terbatas (id + nama saja) agar
+     * peserta lintas domisili tetap terbaca pada Event yang boleh diakses akun,
+     * tanpa membuka objek Orang, NIK, kontak, atau alamat. Akses Event sendiri
+     * tetap dijaga route model binding yang ter-scope. Hak edit/hapus dan hak
+     * mengajukan koreksi dikirim sebagai flag terpisah yang dihitung server.
+     */
     public function riwayat(Event $event)
     {
         $riwayat = $event->riwayat()
-            ->with(['orang:id,nama,nik', 'cabor:id,nama', 'pelatih:id,nama', 'wasit:id,nama', 'kab_kota:id,name'])
+            ->with(['cabor:id,nama', 'kab_kota:id,name'])
             ->get();
-        return response()->json($riwayat);
+
+        // Proyeksi nama dibatasi tegas pada peserta event yang diminta saja.
+        $idPeserta = $riwayat->pluck('orang_id')->filter()->unique();
+        $namaPeserta = $idPeserta->isEmpty()
+            ? collect()
+            : Orang::withoutGlobalScope('tenancy')
+                ->withTrashed()
+                ->whereIn('id', $idPeserta)
+                ->pluck('nama', 'id');
+
+        $user = auth()->user();
+
+        return response()->json($riwayat->map(function ($r) use ($namaPeserta, $user) {
+            $baris = [
+                'id' => $r->id,
+                'event_id' => $r->event_id,
+                'orang_id' => $r->orang_id,
+                // null berarti record Orang memang tidak tersedia.
+                'peserta' => $r->orang_id && isset($namaPeserta[$r->orang_id])
+                    ? ['id' => $r->orang_id, 'nama' => $namaPeserta[$r->orang_id]]
+                    : null,
+                'cabor_id' => $r->cabor_id,
+                'cabor' => $r->cabor ? ['id' => $r->cabor->id, 'nama' => $r->cabor->nama] : null,
+                'kategori' => $r->kategori,
+                'prestasi' => $r->prestasi,
+                'medali' => $r->medali,
+                'tanggal' => $r->tanggal?->format('Y-m-d'),
+                'keterangan' => $r->keterangan,
+                'kab_kota_id' => $r->kab_kota_id,
+                'kab_kota' => $r->kab_kota ? ['id' => $r->kab_kota->id, 'name' => $r->kab_kota->name] : null,
+            ];
+
+            // Flag kewenangan hanya relevan untuk konsumen terautentikasi;
+            // jalur publik tetap menerima payload seminimal mungkin.
+            if ($user) {
+                $baris['dapat_dikelola'] = $this->riwayatDapatDiakses($r);
+                $baris['dapat_diajukan_koreksi'] = $this->dapatMengajukanKoreksiKontingen($r, $user);
+            }
+
+            return $baris;
+        }));
     }
 
     // ── Import Riwayat dari Excel ─────────────────────────────

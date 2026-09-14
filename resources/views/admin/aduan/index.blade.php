@@ -100,9 +100,53 @@
                                 <option value="">Pilih Kategori...</option>
                                 <option value="Error Sistem">Error Sistem</option>
                                 <option value="Bantuan Penggunaan">Bantuan Penggunaan</option>
+                                <option value="Koreksi Kontingen">Koreksi Kontingen</option>
                                 <option value="Permintaan Fitur">Permintaan Fitur</option>
                                 <option value="Lainnya">Lainnya</option>
                             </select>
+                        </div>
+                        {{-- Referensi khusus kategori Koreksi Kontingen. Pengajuan tidak
+                             mengubah kontingen; koreksi dilakukan Admin Dispora Provinsi. --}}
+                        <div class="col-12 d-none" id="blokKoreksiKontingen">
+                            <div class="row g-3">
+                                @if(!empty($koreksiRiwayat))
+                                {{-- Referensi datang dari tautan pada baris riwayat; backend
+                                     tetap memvalidasi ulang saat tiket dikirim. --}}
+                                <div class="col-12">
+                                    <div class="alert alert-light border mb-0">
+                                        @php
+                                            // Proyeksi terbatas: nama saja, tanpa NIK/kontak.
+                                            $namaPeserta = \App\Models\Orang::withoutGlobalScope('tenancy')->withTrashed()
+                                                ->whereKey($koreksiRiwayat->orang_id)->value('nama');
+                                        @endphp
+                                        <div><span class="text-muted small">Peserta:</span> <strong>{{ $namaPeserta ?? 'Data peserta tidak tersedia' }}</strong></div>
+                                        <div><span class="text-muted small">Event:</span> <strong>{{ $koreksiRiwayat->event->nama ?? '-' }}</strong></div>
+                                        <div><span class="text-muted small">Kontingen saat ini:</span> <strong>{{ $koreksiRiwayat->kab_kota->name ?? 'Kontingen belum ditetapkan' }}</strong></div>
+                                    </div>
+                                </div>
+                                <input type="hidden" name="riwayat_event_id" id="inputRiwayatEventId" value="{{ $koreksiRiwayat->id }}">
+                                @else
+                                <div class="col-md-4">
+                                    <label class="form-label fw-medium text-dark">ID Riwayat Peserta <span class="text-danger">*</span></label>
+                                    <input type="number" name="riwayat_event_id" id="inputRiwayatEventId" class="form-control" placeholder="Contoh: 1024">
+                                    <div class="form-text text-muted small">Gunakan tombol "Ajukan Koreksi Kontingen" pada baris peserta agar terisi otomatis.</div>
+                                </div>
+                                @endif
+                                <div class="col-md-4">
+                                    <label class="form-label fw-medium text-dark">Kontingen yang Diminta <span class="text-danger">*</span></label>
+                                    <select name="kontingen_diminta_id" id="inputKontingenDiminta" class="form-select">
+                                        <option value="">Pilih Kab/Kota...</option>
+                                        @foreach(\App\Models\KabKota::orderBy('name')->get(['id','name']) as $kk)
+                                        <option value="{{ $kk->id }}">{{ $kk->name }}</option>
+                                        @endforeach
+                                    </select>
+                                </div>
+                                <div class="col-md-4 d-flex align-items-end">
+                                    <div class="form-text text-muted small">
+                                        Pengajuan tidak otomatis mengubah kontingen. Jelaskan alasannya pada Deskripsi.
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                         <div class="col-12">
                             <label class="form-label fw-medium text-dark">Deskripsi Lengkap <span class="text-danger">*</span></label>
@@ -123,4 +167,32 @@
         </div>
     </div>
 </div>
+
+<script>
+// Field referensi hanya relevan untuk kategori Koreksi Kontingen.
+document.addEventListener('DOMContentLoaded', function () {
+    const kategori = document.querySelector('select[name="kategori"]');
+    const blok = document.getElementById('blokKoreksiKontingen');
+    if (!kategori || !blok) return;
+
+    function sesuaikanBlok() {
+        const aktif = kategori.value === 'Koreksi Kontingen';
+        blok.classList.toggle('d-none', !aktif);
+        document.getElementById('inputRiwayatEventId').required = aktif;
+        document.getElementById('inputKontingenDiminta').required = aktif;
+    }
+
+    kategori.addEventListener('change', sesuaikanBlok);
+    sesuaikanBlok();
+
+    @if(!empty($koreksiRiwayat))
+    // Datang dari tombol "Ajukan Koreksi Kontingen": kategori dan referensi
+    // sudah terisi, modal langsung dibuka.
+    kategori.value = 'Koreksi Kontingen';
+    sesuaikanBlok();
+    const modalEl = document.getElementById('createTicketModal');
+    if (modalEl) new bootstrap.Modal(modalEl).show();
+    @endif
+});
+</script>
 @endsection

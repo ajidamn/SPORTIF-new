@@ -2,7 +2,10 @@
 
 namespace App\Traits;
 
+use App\Models\Event;
+use App\Models\Orang;
 use App\Models\RiwayatEvent;
+use App\Models\User;
 
 /**
  * Shared contingent policy for event history rows.
@@ -14,6 +17,58 @@ use App\Models\RiwayatEvent;
  */
 trait KontingenRiwayatPolicy
 {
+    /**
+     * Apakah akun berjalan berwenang atas sebuah riwayat.
+     *
+     * Kewenangan mengikuti kewenangan atas pesertanya (Orang) yang dijaga
+     * TenancyScope — bukan lokasi event. withTrashed menjaga perilaku lama
+     * untuk peserta yang sudah di-soft-delete.
+     */
+    protected function riwayatDapatDiakses(RiwayatEvent $riwayatEvent): bool
+    {
+        return Orang::withTrashed()->whereKey($riwayatEvent->orang_id)->exists();
+    }
+
+    /**
+     * Role eksekutif (prefix Kepala/Ketua) bersifat read-only pada data
+     * operasional — aturan yang sama dengan middleware `readonly`.
+     */
+    protected function isRoleReadOnly(?User $user): bool
+    {
+        return $user && $user->getRoleNames()
+            ->contains(fn ($r) => str_starts_with($r, 'Kepala') || str_starts_with($r, 'Ketua'));
+    }
+
+    /**
+     * Hak MENGAJUKAN koreksi kontingen — sengaja dipisahkan dari hak
+     * edit/hapus riwayat (`riwayatDapatDiakses`).
+     *
+     * Data medali lama dibuat sebelum kolom kontingen ada, sehingga tidak ada
+     * seorang pun yang "memiliki" barisnya lewat kontingen. Untuk baris seperti
+     * itu **Admin Dispora Kab/Kota** pada Event yang terjangkau boleh mengajukan
+     * koreksi tanpa harus berdomisili sama dengan peserta — perluasan ini
+     * sengaja dibatasi pada role tersebut, bukan seluruh akun non-read-only.
+     * Begitu kontingen terisi, kebijakan lama berlaku lagi: hanya yang berwenang
+     * atas pesertanya. Mengajukan tiket tidak memberi hak mengubah data apa pun.
+     */
+    protected function dapatMengajukanKoreksiKontingen(RiwayatEvent $riwayatEvent, ?User $user): bool
+    {
+        if (! $user || $this->isRoleReadOnly($user)) {
+            return false;
+        }
+
+        // Akses Event tetap wajib dan selalu diperiksa ulang di backend.
+        if (! Event::whereKey($riwayatEvent->event_id)->exists()) {
+            return false;
+        }
+
+        if ($riwayatEvent->kab_kota_id === null) {
+            return $user->hasRole('Admin Dispora Kab/Kota');
+        }
+
+        return $this->riwayatDapatDiakses($riwayatEvent);
+    }
+
     /**
      * Contingent value to persist when creating a riwayat.
      *

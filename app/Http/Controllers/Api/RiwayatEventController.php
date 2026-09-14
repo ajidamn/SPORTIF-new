@@ -26,9 +26,7 @@ class RiwayatEventController extends Controller
      */
     protected function authorizeRiwayatOwnership(RiwayatEvent $riwayatEvent): void
     {
-        // withTrashed keeps the tenancy filter while leaving soft-deleted
-        // participants as editable as they were before this check existed.
-        if (! Orang::withTrashed()->whereKey($riwayatEvent->orang_id)->exists()) {
+        if (! $this->riwayatDapatDiakses($riwayatEvent)) {
             abort(404);
         }
     }

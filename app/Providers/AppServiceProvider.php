@@ -52,7 +52,13 @@ class AppServiceProvider extends ServiceProvider
                 $data['id'] = $event->response ? $event->response->id : null;
                 $data['time'] = 'Baru saja';
                 
-                event(new NewNotification($notifiable->id, $data, $unreadCount));
+                // Broadcast bersifat pelengkap (badge realtime). Server websocket
+                // yang mati tidak boleh menggagalkan aksi yang sudah tersimpan.
+                try {
+                    event(new NewNotification($notifiable->id, $data, $unreadCount));
+                } catch (\Throwable $e) {
+                    \Illuminate\Support\Facades\Log::warning('Broadcast notifikasi dilewati: ' . $e->getMessage());
+                }
             }
         });
     }
