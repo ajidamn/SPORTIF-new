@@ -57,11 +57,17 @@ class TicketController extends Controller
      * Event tiket memakai ShouldBroadcastNow, sehingga server websocket yang
      * mati akan melempar exception di tengah request dan menggagalkan aksi yang
      * sebenarnya sudah tersimpan. Realtime di sini hanya pelengkap.
+     *
+     * Yang ditelan hanya kegagalan pengiriman broadcast. Galat database dilempar
+     * ulang supaya tidak pernah tersembunyi, dan penyusunan payload dilakukan di
+     * luar penjaga ini agar kesalahan aplikasi biasa tetap terlihat.
      */
     protected function broadcastAman(callable $broadcast): void
     {
         try {
             $broadcast();
+        } catch (\Illuminate\Database\QueryException $e) {
+            throw $e;
         } catch (\Throwable $e) {
             \Illuminate\Support\Facades\Log::warning('Broadcast tiket dilewati: ' . $e->getMessage());
         }
@@ -246,9 +252,10 @@ class TicketController extends Controller
             'lampiran' => $lampiranPath,
         ]);
 
-        // Realtime bersifat pelengkap; balasan tetap tersimpan meski server
-        // websocket sedang mati.
-        $this->broadcastAman(fn () => event(new \App\Events\NewTicketReply($ticket->id, [
+        // Payload disusun di luar penjaga agar kesalahan penyusunannya tidak
+        // ikut tertelan; realtime-nya sendiri bersifat pelengkap sehingga
+        // balasan tetap tersimpan meski server websocket sedang mati.
+        $payloadRealtime = [
             'id' => $reply->id,
             'pesan' => $reply->pesan,
             'lampiran' => $reply->lampiran ? asset('storage/' . $reply->lampiran) : null,
@@ -257,7 +264,9 @@ class TicketController extends Controller
             'user_initial' => substr($user->name ?? 'U', 0, 1),
             'is_superadmin' => $user->hasRole('SuperAdmin'),
             'is_own' => false
-        ])));
+        ];
+
+        $this->broadcastAman(fn () => event(new \App\Events\NewTicketReply($ticket->id, $payloadRealtime)));
 
         $penangan = $this->isPenangan($user, $ticket);
 

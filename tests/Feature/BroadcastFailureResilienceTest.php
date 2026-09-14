@@ -28,23 +28,44 @@ class BroadcastFailureResilienceTest extends TestCase
     /**
      * Meniru Reverb/Pusher yang tidak dapat dihubungi.
      */
-    protected function broadcasterYangMati(): void
+    protected function pasangBroadcasterGagal(\Throwable $galat): void
     {
-        $broadcaster = new class implements Broadcaster {
+        $broadcaster = new class($galat) implements Broadcaster {
+            public function __construct(private \Throwable $galat) {}
             public function auth($request) { return true; }
             public function validAuthenticationResponse($request, $result) { return []; }
             public function broadcast(array $channels, $event, array $payload = [])
             {
-                throw new \RuntimeException('cURL error 7: Failed to connect to 127.0.0.1 port 8080');
+                throw $this->galat;
             }
         };
 
+        // Dispatcher memanggil queue() pada factory untuk ShouldBroadcastNow,
+        // lalu factory meneruskannya ke broadcaster — alur inilah yang ditiru.
         $factory = new class($broadcaster) implements BroadcastingFactory {
             public function __construct(private $broadcaster) {}
             public function connection($name = null) { return $this->broadcaster; }
+            public function queue($event)
+            {
+                return $this->broadcaster->broadcast(
+                    method_exists($event, 'broadcastOn') ? (array) $event->broadcastOn() : [],
+                    method_exists($event, 'broadcastAs') ? $event->broadcastAs() : get_class($event),
+                    method_exists($event, 'broadcastWith') ? (array) $event->broadcastWith() : []
+                );
+            }
         };
 
         $this->app->instance(BroadcastingFactory::class, $factory);
+    }
+
+    /**
+     * Meniru Reverb/Pusher yang tidak dapat dihubungi.
+     */
+    protected function broadcasterYangMati(): void
+    {
+        $this->pasangBroadcasterGagal(
+            new \RuntimeException('cURL error 7: Failed to connect to 127.0.0.1 port 8080')
+        );
     }
 
     protected function createAdmin(string $role, array $attributes = []): User
@@ -120,6 +141,33 @@ class BroadcastFailureResilienceTest extends TestCase
         $this->assertDatabaseHas('tickets', ['id' => $tiket->id, 'status' => 'closed']);
     }
 
+    public function test_galat_database_pada_jalur_broadcast_tidak_ditelan()
+    {
+        // Galat database tidak boleh tersembunyi di balik penjaga broadcast.
+        $this->pasangBroadcasterGagal(new \Illuminate\Database\QueryException(
+            'mysql',
+            'select 1',
+            [],
+            new \RuntimeException('SQLSTATE[HY000]: server has gone away')
+        ));
+
+        $this->createAdmin('SuperAdmin', ['kab_kota_id' => null]);
+        $user = $this->createAdmin('Admin Dispora Provinsi', ['kab_kota_id' => null]);
+
+        $tiket = Ticket::create([
+            'kode_tiket' => 'TKT-DB-1',
+            'user_id' => $user->id,
+            'judul' => 'Kendala penggunaan',
+            'kategori' => 'Bantuan Penggunaan',
+            'deskripsi' => 'Mohon bantuan.',
+            'status' => 'open',
+        ]);
+
+        $this->withoutExceptionHandling();
+        $this->expectException(\Illuminate\Database\QueryException::class);
+
+        $this->actAs($user)->post("/admin/aduan/{$tiket->id}/reply", ['pesan' => 'Uji galat database.']);
+    }
     public function test_pengajuan_tiket_tetap_berhasil_saat_server_websocket_mati()
     {
         $this->createAdmin('SuperAdmin', ['kab_kota_id' => null]);

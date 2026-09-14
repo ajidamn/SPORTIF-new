@@ -232,6 +232,8 @@ class EkstrakurikulerController extends Controller
 
     public function update(Request $r, EkstrakurikulerSekolah $ekstrakurikuler)
     {
+        $this->pastikanSekolahDapatDiakses($ekstrakurikuler->sekolah_id);
+
         $d = $r->validate([
             'sekolah_id'              => 'required|exists:sekolah,id',
             'jenis_ekskul_id'         => 'required|exists:jenis_ekstrakurikuler,id',
@@ -244,6 +246,10 @@ class EkstrakurikulerController extends Controller
             'narahubung'              => 'nullable|string|max:255',
             'telepon'                 => 'nullable|string|max:20',
         ]);
+
+        // Sekolah tujuan juga harus terjangkau akun: mencegah pemindahan
+        // ekstrakurikuler ke sekolah wilayah lain lewat payload.
+        $this->pastikanSekolahDapatDiakses($d['sekolah_id']);
 
         if ($r->hasFile('dokumen_jumlah_anggota')) {
             // Hapus dokumen lama
@@ -260,8 +266,21 @@ class EkstrakurikulerController extends Controller
 
     public function destroy(EkstrakurikulerSekolah $ekstrakurikuler)
     {
+        $this->pastikanSekolahDapatDiakses($ekstrakurikuler->sekolah_id);
+
         LogSistem::catat('DELETE', 'Ekstrakurikuler', "Menghapus ekskul ID:{$ekstrakurikuler->id}");
         $ekstrakurikuler->delete();
         return response()->json(['message' => 'Deleted']);
     }
+    /**
+     * Ekstrakurikuler tidak memakai TenancyScope; kewenangannya mengikuti
+     * Sekolah induk yang ter-scope.
+     */
+    private function pastikanSekolahDapatDiakses($sekolahId): void
+    {
+        if (! \App\Models\Sekolah::whereKey($sekolahId)->exists()) {
+            abort(404);
+        }
+    }
+
 }

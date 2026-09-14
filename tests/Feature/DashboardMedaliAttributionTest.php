@@ -349,6 +349,109 @@ class DashboardMedaliAttributionTest extends TestCase
         $this->assertContains('Juara 2 mewakili Malang', $prestasi);
     }
 
+    // ─────────────────────────────────────────────────────────────
+    //  B-14 — metrik peserta vs medali tidak dicampur
+    // ─────────────────────────────────────────────────────────────
+
+    protected function topAtlet(User $user): array
+    {
+        return $this->actAs($user)->getJson('/api/v1/dashboard/prestasi')->json('top_atlet');
+    }
+
+    public function test_dua_medali_pada_satu_event_dihitung_satu_event()
+    {
+        ['kabA' => $kabA, 'cabor' => $cabor, 'eventDiB' => $event, 'atletDomisiliB' => $atlet] = $this->fixture();
+
+        // Medali kedua untuk atlet dan event yang sama, kontingen A.
+        RiwayatEvent::create([
+            'event_id' => $event->id,
+            'cabor_id' => $cabor->id,
+            'orang_id' => $atlet->id,
+            'kab_kota_id' => $kabA->id,
+            'medali' => 'perunggu',
+            'prestasi' => 'Juara 3 nomor lain',
+        ]);
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $baris = collect($this->topAtlet($adminA))->firstWhere('orang_id', $atlet->id);
+
+        $this->assertEquals(2, $baris['total_medali'], 'Dua medali dihitung sebagai dua medali.');
+        $this->assertEquals(1, $baris['total_event'], 'Keduanya diraih pada satu event yang sama.');
+        $this->assertEquals(1, $baris['emas']);
+        $this->assertEquals(1, $baris['perunggu']);
+    }
+
+    public function test_peserta_tanpa_medali_tidak_dihitung_sebagai_peraih_medali()
+    {
+        ['kabA' => $kabA, 'cabor' => $cabor, 'eventDiA' => $event] = $this->fixture();
+
+        $atletTanpaMedali = Orang::create([
+            'nama' => 'Peserta Tanpa Medali',
+            'domisili_id' => $kabA->id,
+            'is_active' => true,
+        ]);
+
+        // Dua bentuk "tanpa medali" yang ada di data: tanda '-' dan NULL.
+        RiwayatEvent::create([
+            'event_id' => $event->id,
+            'cabor_id' => $cabor->id,
+            'orang_id' => $atletTanpaMedali->id,
+            'kab_kota_id' => $kabA->id,
+            'medali' => '-',
+            'prestasi' => 'Ikut serta',
+        ]);
+        RiwayatEvent::create([
+            'event_id' => $event->id,
+            'cabor_id' => $cabor->id,
+            'orang_id' => $atletTanpaMedali->id,
+            'kab_kota_id' => $kabA->id,
+            'medali' => null,
+            'prestasi' => 'Ikut serta tanpa keterangan medali',
+        ]);
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+
+        $top = collect($this->topAtlet($adminA));
+        $this->assertNull(
+            $top->firstWhere('orang_id', $atletTanpaMedali->id),
+            'Peserta tanpa medali tidak boleh muncul pada daftar peraih medali.'
+        );
+
+        // Rekap medali juga tidak ikut bertambah.
+        $rekap = $this->rekap($adminA);
+        $this->assertEquals(1, $rekap['total']);
+    }
+
+    public function test_top_atlet_kosong_saat_tidak_ada_medali_pada_cakupan_akun()
+    {
+        ['kabC' => $kabC] = $this->fixture();
+
+        // Wilayah ketiga: tidak punya medali kontingen sama sekali.
+        $adminC = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabC->id]);
+
+        $this->assertSame([], $this->topAtlet($adminC));
+
+        $rekap = $this->rekap($adminC);
+        $this->assertEquals(0, $rekap['total']);
+        $this->assertEquals(0, $rekap['emas']);
+    }
+
+    public function test_metrik_top_atlet_mengikuti_batas_kontingen_akun()
+    {
+        ['kabB' => $kabB, 'atletDomisiliB' => $atlet] = $this->fixture();
+
+        $adminB = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabB->id]);
+
+        $baris = collect($this->topAtlet($adminB))->firstWhere('orang_id', $atlet->id);
+
+        // Atlet yang sama punya emas untuk kontingen A dan perak untuk B;
+        // akun B hanya menghitung yang menjadi haknya.
+        $this->assertEquals(1, $baris['total_medali']);
+        $this->assertEquals(1, $baris['perak']);
+        $this->assertEquals(0, $baris['emas']);
+    }
+
     public function test_rekap_tidak_terduplikasi_oleh_relasi()
     {
         [

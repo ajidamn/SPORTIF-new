@@ -174,6 +174,8 @@ class PrasaranaController extends Controller
 
     public function updateFasilitas(Request $request, Prasarana $prasarana, FasilitasPrasarana $fasilitas)
     {
+        $this->pastikanFasilitasMilikPrasarana($prasarana, $fasilitas);
+
         $request->validate([
             'nama'       => 'required|string|max:255',
             'jumlah'     => 'nullable|integer|min:1',
@@ -186,6 +188,8 @@ class PrasaranaController extends Controller
 
     public function destroyFasilitas(Prasarana $prasarana, FasilitasPrasarana $fasilitas)
     {
+        $this->pastikanFasilitasMilikPrasarana($prasarana, $fasilitas);
+
         $fasilitas->delete();
         return response()->json(['message' => 'Fasilitas dihapus']);
     }
@@ -221,9 +225,27 @@ class PrasaranaController extends Controller
 
     public function destroyFoto(FotoPrasarana $foto)
     {
+        // Foto dialamatkan langsung tanpa induk pada route, jadi kewenangannya
+        // diverifikasi lewat Prasarana yang ter-scope.
+        if (! Prasarana::whereKey($foto->prasarana_id)->exists()) {
+            abort(404);
+        }
+
         Storage::disk('public')->delete($foto->foto);
         $foto->delete();
         return response()->json(['message' => 'Foto dihapus']);
+    }
+
+    /**
+     * Fasilitas harus benar-benar milik Prasarana pada route.
+     * Prasarana sendiri sudah ter-scope oleh TenancyScope, sehingga
+     * pemeriksaan ini menutup penggabungan id lintas wilayah.
+     */
+    private function pastikanFasilitasMilikPrasarana(Prasarana $prasarana, FasilitasPrasarana $fasilitas): void
+    {
+        if ($fasilitas->prasarana_id !== $prasarana->id) {
+            abort(404);
+        }
     }
 
     // ── Private Helpers ──────────────────────────────────────

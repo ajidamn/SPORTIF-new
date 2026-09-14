@@ -54,8 +54,11 @@ class AppServiceProvider extends ServiceProvider
                 
                 // Broadcast bersifat pelengkap (badge realtime). Server websocket
                 // yang mati tidak boleh menggagalkan aksi yang sudah tersimpan.
+                // Galat database tidak pernah ditelan: dilempar ulang.
                 try {
                     event(new NewNotification($notifiable->id, $data, $unreadCount));
+                } catch (\Illuminate\Database\QueryException $e) {
+                    throw $e;
                 } catch (\Throwable $e) {
                     \Illuminate\Support\Facades\Log::warning('Broadcast notifikasi dilewati: ' . $e->getMessage());
                 }

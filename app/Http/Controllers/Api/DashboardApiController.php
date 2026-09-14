@@ -203,12 +203,20 @@ class DashboardApiController extends Controller
                     'emas' => 0,
                     'perak' => 0,
                     'perunggu' => 0,
+                    // Dua metrik berbeda, sengaja tidak dicampur: jumlah medali
+                    // yang diraih, dan jumlah event unik tempat medali itu
+                    // diraih (satu event bisa menghasilkan beberapa medali).
+                    'total_medali' => 0,
                     'total_event' => 0,
+                    'event_ids' => [],
                     'skor' => 0,
                 ];
             }
-            
-            $atlet_scores[$orang_id]['total_event'] += 1;
+
+            $atlet_scores[$orang_id]['total_medali'] += 1;
+            if ($r->event_id) {
+                $atlet_scores[$orang_id]['event_ids'][$r->event_id] = true;
+            }
             
             // Bobot Skala Event
             $skalaBobot = 1; 
@@ -233,12 +241,18 @@ class DashboardApiController extends Controller
                 $medaliBobot = 1;
             }
             
-            // Skor = (Bobot Medali * Bobot Skala) + 1 (Partisipasi Event)
+            // Skor = (Bobot Medali * Bobot Skala) + 1 per medali yang diraih.
             $skor_event = ($medaliBobot * $skalaBobot) + 1;
             $atlet_scores[$orang_id]['skor'] += $skor_event;
         }
 
         $top_atlet = collect(array_values($atlet_scores))
+            ->map(function ($a) {
+                // total_event dihitung dari event unik, bukan jumlah baris medali.
+                $a['total_event'] = count($a['event_ids']);
+                unset($a['event_ids']);
+                return $a;
+            })
             ->sortByDesc('skor')
             ->take(10)
             ->values()

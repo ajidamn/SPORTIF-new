@@ -476,7 +476,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     <tr onclick="showAtletRiwayat(${a.orang_id})">
                         <td><div class="fw-bold text-primary">${a.nama}</div></td>
                         <td><span class="badge bg-light text-secondary border">${a.cabor}</span></td>
-                        <td class="text-muted small">${a.total_event} Event</td>
+                        <td class="text-muted small">${a.total_medali} medali · ${a.total_event} event</td>
                         <td class="fw-medium">
                             ${a.emas>0 ? '🥇'+a.emas+' ' : ''}
                             ${a.perak>0 ? '🥈'+a.perak+' ' : ''}
