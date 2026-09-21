@@ -23,3 +23,19 @@ Homestead.json
 Homestead.yaml
 Thumbs.db
 *.md
+
+# Dump, backup, dan artefak berisi data operasional.
+# Dump database memuat hash password, secret MFA, dan data pribadi, sehingga
+# tidak boleh masuk repositori dalam bentuk apa pun.
+*.sql
+*.sql.gz
+*.dump
+*.dump.gz
+/backup/
+/backups/
+/storage/backups/
+.env.*
+!.env.example
+/scratch/
+diff_output.txt
+routes_current.txt

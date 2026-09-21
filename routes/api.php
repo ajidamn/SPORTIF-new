@@ -9,7 +9,10 @@ use App\Http\Controllers\Api;
 |--------------------------------------------------------------------------
 */
 
-Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'domain.binding'])->group(function () {
+// 'email.wajib' menutup API pendataan selama Admin Dispora Kab/Kota belum
+// mengisi email. Endpoint penyimpanan email sendiri dikecualikan di dalam
+// middleware-nya supaya tetap dapat dipanggil dari halaman Pengaturan.
+Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'domain.binding', 'email.wajib'])->group(function () {
 
     // ══════════════════════════════════════════════════════════
     //  PROFIL — Semua user bisa update profil sendiri

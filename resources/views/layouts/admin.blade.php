@@ -457,6 +457,13 @@
             })
             .then(res => res.json())
             .then(data => {
+                // Endpoint bisa membalas galat berstruktur lain, misalnya saat
+                // akses ditahan karena email belum diisi. Jangan pecahkan
+                // halaman hanya karena lonceng notifikasi tidak terisi.
+                if (!data || !Array.isArray(data.notifications)) {
+                    return;
+                }
+
                 // Update badge
                 if (data.count > 0) {
                     notifBadge.classList.remove('d-none');

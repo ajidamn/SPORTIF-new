@@ -12,6 +12,26 @@ echo "   SPORTIF — Automated Deployment Script"
 echo "==========================================="
 echo ""
 
+# ----- PRASYARAT: RAHASIA DIBACA DARI LINGKUNGAN -----
+# Skrip ini tidak boleh memuat password, APP_KEY, atau kredensial apa pun dalam
+# teks terbuka, karena berkas ini ter-track Git. Seluruh rahasia disuntikkan
+# lewat variabel lingkungan saat skrip dipanggil, contoh:
+#
+#   SPORTIF_DB_PASSWORD='…' SPORTIF_APP_KEY='base64:…' \
+#   SPORTIF_DB_DUMP=/root/sportif_db-SEGAR.sql ./deploy.sh
+#
+# Nilainya tidak pernah dicetak ke layar maupun ke log.
+: "${SPORTIF_DB_PASSWORD:?Setel SPORTIF_DB_PASSWORD sebelum menjalankan skrip ini}"
+: "${SPORTIF_APP_KEY:?Setel SPORTIF_APP_KEY (APP_KEY yang mengenkripsi NIK dan secret MFA)}"
+: "${SPORTIF_DB_DUMP:?Setel SPORTIF_DB_DUMP ke path dump database di luar repositori}"
+
+if [ ! -f "$SPORTIF_DB_DUMP" ]; then
+    echo "❌ Dump database tidak ditemukan: $SPORTIF_DB_DUMP"
+    exit 1
+fi
+
+umask 077
+
 # ----- FASE 1: UPDATE SISTEM -----
 echo "[1/9] Updating system packages..."
 export DEBIAN_FRONTEND=noninteractive
@@ -49,8 +69,8 @@ apt install mysql-server -y
 systemctl enable mysql
 systemctl start mysql
 
-# Buat database & user
-DB_PASSWORD="Sportif_Dispora_2026!"
+# Buat database & user. Password dibaca dari lingkungan, tidak ditulis di sini.
+DB_PASSWORD="$SPORTIF_DB_PASSWORD"
 mysql -u root <<MYSQL_SCRIPT
 CREATE DATABASE IF NOT EXISTS sportif_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER IF NOT EXISTS 'sportif_user'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
@@ -117,12 +137,22 @@ sed -i 's|CACHE_STORE=database|CACHE_STORE=file|' .env
 echo "" >> .env
 echo "SANCTUM_STATEFUL_DOMAINS=sportif.cloud,www.sportif.cloud" >> .env
 
-# Set APP_KEY dari lokal (KRUSIAL untuk decrypt NIK)
-sed -i 's|APP_KEY=|APP_KEY=base64:sXRxnGIUI9jUSdLaYrfwyQqYC0oQ0+Z5GHOYoj9Ie78=|' .env
+# Set APP_KEY (KRUSIAL untuk membuka NIK dan secret MFA yang terenkripsi).
+# Nilainya datang dari lingkungan dan tidak pernah dicetak. Jangan menjalankan
+# php artisan key:generate di sini: kunci baru membuat data terenkripsi yang
+# sudah ada tidak dapat dibuka.
+php -r '
+    $env = file_get_contents(".env");
+    $env = preg_replace("/^APP_KEY=.*$/m", "APP_KEY=" . getenv("SPORTIF_APP_KEY"), $env, 1, $n);
+    if ($n !== 1) { fwrite(STDERR, "Baris APP_KEY tidak ditemukan di .env\n"); exit(1); }
+    file_put_contents(".env", $env);
+'
+chmod 600 .env
 
-# Import database
-echo "Importing database..."
-mysql -u sportif_user -p"${DB_PASSWORD}" sportif_db < /var/www/sportif/sportif_db.sql
+# Import database dari dump yang ditunjuk secara eksplisit di luar repositori.
+# Repositori tidak lagi menyimpan dump database.
+echo "Importing database dari ${SPORTIF_DB_DUMP}..."
+mysql -u sportif_user -p"${DB_PASSWORD}" sportif_db < "$SPORTIF_DB_DUMP"
 echo "✅ Database imported!"
 
 # Laravel setup

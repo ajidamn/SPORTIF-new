@@ -23,9 +23,12 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
 
         // Security: Single-Session Enforcement & MFA Check
+        // RequireEmail dipasang sesudah RequireMfa: MFA diselesaikan dulu,
+        // baru kelengkapan email diperiksa.
         $middleware->web(append: [
             \Illuminate\Session\Middleware\AuthenticateSession::class,
             \App\Http\Middleware\RequireMfa::class,
+            \App\Http\Middleware\RequireEmail::class,
         ]);
 
         // Middleware Aliases
@@ -34,6 +37,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'readonly' => \App\Http\Middleware\CheckReadOnly::class,
             'log-sensitive' => \App\Http\Middleware\LogSensitiveAccess::class,
             'mfa'      => \App\Http\Middleware\RequireMfa::class,
+            'email.wajib' => \App\Http\Middleware\RequireEmail::class,
             'domain.binding' => \App\Http\Middleware\CheckDomainBinding::class,
         ]);
     })

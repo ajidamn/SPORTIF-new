@@ -16,6 +16,20 @@
                 </div>
             </div>
 
+            {{-- Email wajib diisi sebelum pendataan dapat dibuka. --}}
+            @if (empty(auth()->user()->email))
+                <div class="alert alert-warning d-flex align-items-start gap-2 mb-4" style="border-radius:16px;">
+                    <i class="bi bi-exclamation-triangle-fill mt-1"></i>
+                    <div>
+                        <strong>Lengkapi alamat email Anda.</strong>
+                        <div class="small mb-0">
+                            Menu pendataan tetap tertutup sampai email tersimpan. Isi kolom
+                            <em>Email Baru</em> di bawah, lalu simpan.
+                        </div>
+                    </div>
+                </div>
+            @endif
+
             {{-- Info Akun --}}
             <div class="card border-0 shadow-sm mb-4" style="border-radius:16px;">
                 <div class="card-body p-4">
