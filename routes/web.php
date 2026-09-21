@@ -18,7 +18,22 @@ Route::get('/informasi/{slug}', [LandingController::class, 'informasiShow'])->na
 Route::get('/data-orang', [LandingController::class, 'orangIndex'])->name('orang.public');
 Route::get('/prasarana', [LandingController::class, 'prasaranaIndex'])->name('prasarana.public');
 Route::get('/organisasi', [LandingController::class, 'organisasiIndex'])->name('organisasi.public');
-Route::get('/landingpage2', [LandingController::class, 'landingpage2'])->name('landingpage2');
+// Halaman baru Tahap 4. Submenu terkait baru diaktifkan setelah halaman ini
+// dan penyaringnya benar-benar bekerja.
+Route::get('/agenda', [LandingController::class, 'agendaIndex'])->name('agenda.public');
+Route::get('/agenda/{event}', [LandingController::class, 'agendaShow'])
+    ->whereNumber('event')->name('agenda.show');
+Route::get('/cabang-olahraga', [LandingController::class, 'caborIndex'])->name('cabor.public');
+// Beranda lama. Tidak ada tautan internal yang menunjuk ke sini lagi, tetapi
+// alamatnya dipertahankan sebagai redirect permanen agar pranala luar dan
+// riwayat peramban tidak berakhir di 404.
+Route::redirect('/landingpage2', '/', 301)->name('landingpage2');
+
+// Halaman pengantar per bidang. Daftar slug bersifat tertutup — diambil dari
+// config/domain_publik.php — sehingga route ini tidak pernah menelan path lain.
+Route::get('/{slug}', [LandingController::class, 'domainShow'])
+    ->whereIn('slug', array_keys(config('domain_publik', [])))
+    ->name('domain.publik');
 
 // ── Admin Auth ─────────────────────────────────────────────
 Route::get('/admin/login', [AdminAuthController::class, 'showLogin'])->name('admin.login');

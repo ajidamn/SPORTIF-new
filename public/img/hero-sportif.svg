@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 300" width="1440" height="300" role="img" aria-label="Ilustrasi garis bertema keolahragaan dan kepemudaan Jawa Timur" preserveAspectRatio="xMidYMax meet">
+  <defs>
+    <linearGradient id="garisTerang" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#BBE6DF" stop-opacity="0.15"/>
+      <stop offset="0.5" stop-color="#94D8CE" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#BBE6DF" stop-opacity="0.15"/>
+    </linearGradient>
+  </defs>
+
+  <!-- lintasan / horizon -->
+  <g stroke="url(#garisTerang)" fill="none" stroke-width="2" stroke-linecap="round">
+    <path d="M0 250 H1440"/>
+    <path d="M0 272 H1440" stroke-opacity="0.5"/>
+  </g>
+
+  <!-- siluet venue dan kota -->
+  <g stroke="#BBE6DF" stroke-opacity="0.45" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M96 250 V196 h46 v-26 h42 v80"/>
+    <path d="M206 250 V182 h54 v68"/>
+    <path d="M286 250 a48 38 0 0 1 96 0"/>
+    <path d="M398 250 V190 h62 v60"/>
+    <path d="M480 250 V166 h38 v84"/>
+
+    <path d="M962 250 V190 h60 v60"/>
+    <path d="M1044 250 a48 38 0 0 1 96 0"/>
+    <path d="M1160 250 V182 h54 v68"/>
+    <path d="M1236 250 V196 h46 v-26 h42 v80"/>
+  </g>
+
+  <!-- pegunungan tipis -->
+  <g stroke="#94D8CE" stroke-opacity="0.3" fill="none" stroke-width="2" stroke-linejoin="round">
+    <path d="M0 236 L84 190 L146 216 L226 164 L306 216 L382 186 L448 232"/>
+    <path d="M1000 232 L1070 190 L1136 220 L1214 172 L1286 218 L1362 188 L1440 230"/>
+  </g>
+
+  <!-- pelari -->
+  <g stroke="#D7EFEA" stroke-opacity="0.85" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="588" cy="196" r="10"/>
+    <path d="M583 208 L572 232 L554 246"/>
+    <path d="M583 208 L600 224 L612 248"/>
+    <path d="M574 214 L552 204"/>
+    <path d="M589 212 L614 202"/>
+  </g>
+
+  <!-- dua sosok pemuda -->
+  <g stroke="#D7EFEA" stroke-opacity="0.8" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="844" cy="198" r="10"/>
+    <path d="M844 210 V236"/>
+    <path d="M844 217 L830 228"/>
+    <path d="M844 217 L860 223"/>
+    <path d="M844 236 L835 250"/>
+    <path d="M844 236 L853 250"/>
+
+    <circle cx="892" cy="203" r="10"/>
+    <path d="M892 215 V238"/>
+    <path d="M892 221 L878 226"/>
+    <path d="M892 221 L908 214"/>
+    <path d="M892 238 L883 250"/>
+    <path d="M892 238 L901 250"/>
+  </g>
+
+  <!-- simpul data -->
+  <g fill="#94D8CE" fill-opacity="0.55">
+    <circle cx="676" cy="108" r="4"/>
+    <circle cx="742" cy="74" r="3"/>
+    <circle cx="806" cy="118" r="4"/>
+    <circle cx="244" cy="96" r="3"/>
+    <circle cx="1214" cy="92" r="3"/>
+  </g>
+  <g stroke="#94D8CE" stroke-opacity="0.28" stroke-width="1.5" fill="none">
+    <path d="M676 108 L742 74 L806 118"/>
+  </g>
+</svg>

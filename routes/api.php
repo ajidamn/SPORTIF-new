@@ -239,8 +239,10 @@ Route::prefix('v1/public')->middleware(['throttle:60,1'])->group(function () {
     Route::get('orang/summary',   [Api\OrangController::class, 'publicSummary']);
     Route::get('orang/{id}',      [Api\OrangController::class, 'publicShow']);
 
-    // Prasarana
+    // Prasarana — daftar + detail venue untuk modal halaman bidang.
+    // publicShow menyusun kolom publik satu per satu (tanpa narahubung/telepon).
     Route::get('prasarana',       [Api\PrasaranaController::class, 'publicIndex']);
+    Route::get('prasarana/{id}',  [Api\PrasaranaController::class, 'publicShow'])->whereNumber('id');
 
     // Master data (read-only)
     Route::get('cabor',           [Api\CaborController::class, 'index']);

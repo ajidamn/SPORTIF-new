@@ -98,6 +98,36 @@ class Event extends Model
     }
 
     /**
+     * T-3 — publication gate for every public surface.
+     *
+     * Approval and cancellation are two different things:
+     *   - approval_status decides whether the event may be published at all;
+     *   - status = 'dibatalkan' is a fact about an already published event,
+     *     so it stays listed (labelled "Dibatalkan") instead of disappearing.
+     */
+    public function scopeTerpublikasi($query)
+    {
+        return $query->where('approval_status', 'approved');
+    }
+
+    /**
+     * Scope: event yang layak masuk blok "agenda terdekat".
+     * Sudah terpublikasi, belum dibatalkan, dan belum lewat.
+     */
+    public function scopeAgendaMendatang($query)
+    {
+        return $query->terpublikasi()
+            ->where('status', '!=', 'dibatalkan')
+            ->where(function ($q) {
+                $q->whereDate('tanggal_selesai', '>=', now()->toDateString())
+                  ->orWhere(function ($q2) {
+                      $q2->whereNull('tanggal_selesai')
+                         ->whereDate('tanggal_mulai', '>=', now()->toDateString());
+                  });
+            });
+    }
+
+    /**
      * Dapatkan tipe cabor yang sesuai berdasarkan jenis_id event.
      * jenis_id=1 → olahraga_prestasi, jenis_id=2 → olahraga_masyarakat
      */

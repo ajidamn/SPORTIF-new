@@ -34,7 +34,12 @@ class SecurityHeaders
                "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://code.jquery.com https://cdn.datatables.net https://unpkg.com https://challenges.cloudflare.com; " .
                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdn.datatables.net https://unpkg.com; " .
                "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; " .
-               "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com; " .
+               // Ubin peta publik. Peta bidang memanggil host telanjang
+               // https://tile.openstreetmap.org (kebijakan OSM kini menganjurkan itu
+               // daripada sharding subdomain), dan pola "*.tile.openstreetmap.org"
+               // TIDAK mencakup host tanpa subdomain — karena itu keduanya ditulis.
+               // Halaman prasarana lama masih memakai {s}.tile.openstreetmap.org.
+               "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com; " .
                "connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com; " .
                "frame-src 'self' https://challenges.cloudflare.com; " .
                "object-src 'none'; " .

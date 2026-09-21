@@ -185,7 +185,8 @@ class OrangController extends Controller
             'per_page'    => 'nullable|integer|min:1|max:100',
         ]);
 
-        $query = Orang::with(['domisili', 'statusList.peran', 'statusList.cabor', 'statusList.jenis'])
+        $query = Orang::with(['domisili:id,name', 'statusList.peran:id,nama',
+                              'statusList.cabor:id,nama', 'statusList.jenis:id,nama'])
             ->withCount('riwayatEvent')
             ->where('is_active', true);
 
@@ -218,14 +219,24 @@ class OrangController extends Controller
         $data = Cache::remember($cacheKey, 600, function() use ($query, $request) {
             $paginator = $query->orderBy('nama')->paginate($request->per_page ?? 20);
             
-            // ISO 27001 + UU ITE: Data minimization
-            $paginator->getCollection()->transform(function($o) {
-                $o->riwayat_count = $o->riwayat_event_count ?? 0;
-                $o->nik = $this->maskNik($o->nik);
-                $o->append('umur');
-                $o->makeHidden(['telp', 'alamat', 'tinggi', 'berat', 'tgl_lahir']);
-                return $o;
-            });
+            // Data minimization: baris daftar publik disusun kolom per kolom.
+            // NIK tidak dikirim sama sekali, termasuk dalam bentuk tersamar,
+            // karena daftar tidak membutuhkannya.
+            $paginator->getCollection()->transform(fn($o) => [
+                'id'         => $o->id,
+                'sportif_id' => $o->sportif_id,
+                'nama'       => $o->nama,
+                'gender'     => $o->gender,
+                'umur'       => $o->umur,
+                'disabilitas'=> (bool) $o->disabilitas,
+                'domisili'   => $o->domisili->name ?? null,
+                'riwayat_count' => $o->riwayat_event_count ?? 0,
+                'peran'      => $o->statusList->map(fn($st) => [
+                    'bidang' => $st->jenis->nama ?? null,
+                    'peran'  => $st->peran->nama ?? null,
+                    'cabor'  => $st->cabor->nama ?? null,
+                ])->values(),
+            ]);
             
             return $paginator;
         });
@@ -266,21 +277,57 @@ class OrangController extends Controller
      */
     public function publicShow(int $id)
     {
-        $orang = Cache::remember("public_orang_detail_{$id}", 600, function() use ($id) {
+        $data = Cache::remember("public_orang_detail_{$id}", 600, function() use ($id) {
             $o = Orang::with([
-                'domisili',
-                'statusList.jenis', 'statusList.peran', 'statusList.cabor',
-                'riwayatEvent.event', 'riwayatEvent.cabor',
-            ])->where('is_active', true)->findOrFail($id);
+                'domisili:id,name',
+                'statusList' => fn($q) => $q->where('is_active', true)
+                    ->select('id', 'orang_id', 'jenis_id', 'peran_id', 'cabor_id'),
+                'statusList.jenis:id,nama',
+                'statusList.peran:id,nama',
+                'statusList.cabor:id,nama',
+                'riwayatEvent:id,orang_id,event_id,cabor_id,kategori,prestasi,medali',
+                'riwayatEvent.event:id,nama,tahun',
+                'riwayatEvent.cabor:id,nama',
+            ])->where('is_active', true)
+              ->find($id, ['id', 'sportif_id', 'nama', 'gender', 'tgl_lahir',
+                           'disabilitas', 'jenis_disabilitas', 'domisili_id']);
 
-            // ISO 27001 + UU ITE: Data minimization
-            $o->nik = $this->maskNik($o->nik);
-            $o->append('umur');
-            $o->makeHidden(['telp', 'alamat', 'tgl_lahir']);
-            return $o;
+            if (!$o) return null;
+
+            // Payload disusun kolom per kolom, bukan model utuh. NIK (ber-cast
+            // encrypted), telepon, alamat, foto, tinggi, berat, dan golongan
+            // darah tidak pernah ikut — termasuk dalam bentuk tersamar.
+            // `tgl_lahir` dibaca hanya untuk menurunkan umur, lalu dibuang.
+            return [
+                'id'         => $o->id,
+                'sportif_id' => $o->sportif_id,
+                'nama'       => $o->nama,
+                'gender'     => $o->gender,
+                'umur'       => $o->umur,
+                'disabilitas'       => (bool) $o->disabilitas,
+                'jenis_disabilitas' => $o->disabilitas ? $o->jenis_disabilitas : null,
+                'domisili'   => $o->domisili->name ?? null,
+                'peran'      => $o->statusList->map(fn($s) => [
+                    'bidang' => $s->jenis->nama ?? null,
+                    'peran'  => $s->peran->nama ?? null,
+                    'cabor'  => $s->cabor->nama ?? null,
+                ])->values(),
+                'riwayat'    => $o->riwayatEvent->map(fn($r) => [
+                    'event'    => $r->event->nama ?? null,
+                    'tahun'    => $r->event->tahun ?? null,
+                    'cabor'    => $r->cabor->nama ?? null,
+                    'kategori' => $r->kategori,
+                    'prestasi' => $r->prestasi,
+                    'medali'   => $r->medali,
+                ])->values(),
+            ];
         });
 
-        return response()->json($orang);
+        if (!$data) {
+            return response()->json(['message' => 'Data tidak ditemukan.'], 404);
+        }
+
+        return response()->json($data);
     }
 
     /**

@@ -38,7 +38,9 @@ class OrganisasiController extends Controller
 
     public function publicIndex(Request $r)
     {
-        $q = Organisasi::with(['jenis', 'kabKota', 'skala']);
+        $q = Organisasi::with(['jenis:id,nama', 'kabKota:id,name', 'skala:id,nama'])
+            ->select('id', 'jenis_id', 'kab_kota_id', 'skala_id', 'nama', 'status',
+                     'sk_pendirian', 'tgl_sk_pendirian');
         // Hanya yang aktif untuk publik
         $q->where('status', 'aktif');
         
@@ -60,7 +62,19 @@ class OrganisasiController extends Controller
             });
         }
         
-        return response()->json($q->latest()->paginate($r->per_page ?? 12));
+        $hal = $q->latest()->paginate($r->per_page ?? 12);
+
+        // Kolom kontak (narahubung, telp, email) tidak dikirim ke publik.
+        $hal->getCollection()->transform(fn($o) => [
+            'id'       => $o->id,
+            'nama'     => $o->nama,
+            'status'   => $o->status,
+            'bidang'   => $o->jenis->nama ?? null,
+            'kab_kota' => $o->kabKota->name ?? null,
+            'skala'    => $o->skala->nama ?? null,
+        ]);
+
+        return response()->json($hal);
     }
 
     public function store(Request $r) 
@@ -96,10 +110,54 @@ class OrganisasiController extends Controller
         return response()->json($organisasi->load(['jenis','skala','kabKota','pengurus.ketua','pengurus.sekretaris'])); 
     }
 
-    public function publicShow($id) 
-    { 
-        $organisasi = Organisasi::with(['jenis','skala','kabKota','pengurus.ketua','pengurus.sekretaris'])->findOrFail($id);
-        return response()->json($organisasi); 
+    public function publicShow($id)
+    {
+        // T-4: the public payload only needs the officer names. Loading the full
+        // Orang model would serialise nik (decrypted by cast), telp, alamat and
+        // tgl_lahir even though the UI never renders them.
+        $organisasi = Organisasi::with([
+            'jenis:id,nama',
+            'skala:id,nama',
+            'kabKota:id,name',
+            'pengurus:id,organisasi_id,ketua_id,sekretaris_id,bendahara_id,tgl_awal,tgl_akhir',
+            'pengurus.ketua:id,nama',
+            'pengurus.sekretaris:id,nama',
+            'pengurus.bendahara:id,nama',
+        ])->find($id, ['id', 'jenis_id', 'kab_kota_id', 'skala_id', 'nama', 'status',
+                       'alamat', 'sk_pendirian', 'tgl_sk_pendirian', 'logo']);
+
+        if (!$organisasi) {
+            return response()->json(['message' => 'Organisasi tidak ditemukan.'], 404);
+        }
+
+        // Payload disusun kolom per kolom: `narahubung`, `telp`, dan `email`
+        // tidak pernah ikut, dan pengurus hanya diwakili namanya (T-4).
+        return response()->json([
+            'id'       => $organisasi->id,
+            'nama'     => $organisasi->nama,
+            'status'   => $organisasi->status,
+            'bidang'   => $organisasi->jenis->nama ?? null,
+            'kab_kota' => $organisasi->kabKota->name ?? null,
+            'skala'    => $organisasi->skala->nama ?? null,
+            'logo'     => $organisasi->logo ? asset('storage/' . $organisasi->logo) : null,
+            // Aturan penyajian yang sama dengan kartu: organisasi berskala
+            // Provinsi menaungi seluruh Jawa Timur. Data wilayah tersimpan
+            // tidak diubah, hanya labelnya yang disiapkan di sini.
+            'wilayah'  => ($organisasi->skala->nama ?? null) === 'Provinsi'
+                ? 'Jawa Timur'
+                : ($organisasi->kabKota->name ?? null),
+            'alamat'   => $organisasi->alamat,
+            'sk_pendirian'     => $organisasi->sk_pendirian,
+            'tgl_sk_pendirian' => $organisasi->tgl_sk_pendirian?->format('d/m/Y'),
+            'pengurus' => $organisasi->pengurus->map(fn($p) => [
+                'ketua'      => $p->ketua->nama ?? null,
+                'sekretaris' => $p->sekretaris->nama ?? null,
+                'bendahara'  => $p->bendahara->nama ?? null,
+                'periode'    => $p->tgl_awal && $p->tgl_akhir
+                    ? $p->tgl_awal->format('Y') . '–' . $p->tgl_akhir->format('Y')
+                    : null,
+            ])->values(),
+        ]);
     }
 
     public function update(Request $r, Organisasi $organisasi) 

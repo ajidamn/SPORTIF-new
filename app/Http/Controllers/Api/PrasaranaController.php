@@ -45,7 +45,10 @@ class PrasaranaController extends Controller
             'standar'   => 'nullable|string|in:Belum di Standarisasi,Regional,Nasional,Internasional',
         ]);
 
-        $q = Prasarana::with(['lokasi', 'cabors', 'fotos', 'jenis']);
+        $q = Prasarana::with(['lokasi:id,name', 'cabors:id,nama',
+                              'fotos:id,prasarana_id,foto', 'jenis:id,nama'])
+            ->select('id', 'jenis_id', 'lokasi_id', 'nama', 'kategori', 'standar',
+                     'pengelola', 'alamat', 'kapasitas', 'keterangan', 'latitude', 'longitude');
 
         if ($r->jenis_id) {
             $q->where('jenis_id', $r->jenis_id);
@@ -66,9 +69,89 @@ class PrasaranaController extends Controller
             $q->where('standar', $r->standar);
         }
 
-        return response()->json($q->orderBy('nama')->get());
+        // Daftar publik disusun kolom per kolom. Narahubung dan teleponnya
+        // tidak pernah ikut, sekalipun kelak ada kolom baru pada tabel.
+        $data = $q->orderBy('nama')->get()->map(fn($p) => [
+            'id'        => $p->id,
+            'nama'      => $p->nama,
+            'kategori'  => $p->kategori,
+            'standar'   => $p->standar,
+            'pengelola' => $p->pengelola,
+            'alamat'    => $p->alamat,
+            'kapasitas' => $p->kapasitas,
+            'keterangan'=> $p->keterangan,
+            'lokasi'    => $p->lokasi ? ['id' => $p->lokasi->id, 'name' => $p->lokasi->name] : null,
+            'bidang'    => $p->jenis->nama ?? null,
+            'latitude'  => $p->latitude !== null ? (float) $p->latitude : null,
+            'longitude' => $p->longitude !== null ? (float) $p->longitude : null,
+            'cabors'    => $p->cabors->map(fn($c) => ['id' => $c->id, 'nama' => $c->nama])->values(),
+            'fotos'     => $p->fotos->map(fn($f) => ['url' => asset('storage/' . $f->foto)])->values(),
+        ])->values();
+
+        return response()->json($data);
     }
 
+    // ── Show publik ──────────────────────────────────────────
+
+    /**
+     * Detail satu prasarana untuk halaman publik.
+     *
+     * Payload disusun kolom per kolom, bukan dengan mengembalikan model utuh,
+     * supaya kolom identitas/kontak narahubung (`narahubung`, `telp_narahubung`)
+     * tidak pernah ikut terkirim ke publik walau kelak ada kolom baru.
+     */
+    public function publicShow(int $id)
+    {
+        $p = Prasarana::with([
+                'lokasi:id,name',
+                'jenis:id,nama',
+                'cabors:id,nama',
+                'fasilitas:id,prasarana_id,nama,jumlah,kondisi,keterangan',
+                'fotos:id,prasarana_id,foto,deskripsi',
+            ])
+            ->find($id, [
+                'id', 'jenis_id', 'lokasi_id', 'nama', 'kategori', 'standar',
+                'pengelola', 'alamat', 'kapasitas', 'keterangan', 'latitude', 'longitude',
+            ]);
+
+        if (!$p) {
+            return response()->json(['message' => 'Prasarana tidak ditemukan.'], 404);
+        }
+
+        $lat = $p->latitude !== null ? (float) $p->latitude : null;
+        $lng = $p->longitude !== null ? (float) $p->longitude : null;
+
+        // Koordinat hanya diteruskan bila masuk akal untuk wilayah Indonesia,
+        // supaya tombol peta tidak mengarah ke titik yang keliru.
+        $koordinatSah = $lat !== null && $lng !== null
+            && $lat >= -12 && $lat <= 7 && $lng >= 94 && $lng <= 142;
+
+        return response()->json([
+            'id'        => $p->id,
+            'nama'      => $p->nama,
+            'kategori'  => $p->kategori,
+            'standar'   => $p->standar,
+            'pengelola' => $p->pengelola,
+            'alamat'    => $p->alamat,
+            'kapasitas' => $p->kapasitas,
+            'keterangan' => $p->keterangan,
+            'lokasi'    => $p->lokasi->name ?? null,
+            'bidang'    => $p->jenis->nama ?? null,
+            'latitude'  => $koordinatSah ? $lat : null,
+            'longitude' => $koordinatSah ? $lng : null,
+            'cabors'    => $p->cabors->map(fn ($c) => ['id' => $c->id, 'nama' => $c->nama])->values(),
+            'fasilitas' => $p->fasilitas->map(fn ($f) => [
+                'nama'       => $f->nama,
+                'jumlah'     => $f->jumlah,
+                'kondisi'    => $f->kondisi,
+                'keterangan' => $f->keterangan,
+            ])->values(),
+            'fotos'     => $p->fotos->map(fn ($f) => [
+                'url'       => asset('storage/' . $f->foto),
+                'deskripsi' => $f->deskripsi,
+            ])->values(),
+        ]);
+    }
     // ── Show ─────────────────────────────────────────────────
 
     public function show(Prasarana $prasarana)

@@ -620,18 +620,26 @@ class EventController extends Controller
             'per_page'   => 'nullable|integer|min:1|max:100',
         ]);
 
-        $query = Event::with(['jenis', 'skala', 'cabors:id,nama'])
+        // T-3: only approved events may be published. Cancelled-but-approved
+        // events stay in the list so the public can see they were called off.
+        $query = Event::terpublikasi()
+            ->with(['jenis', 'skala', 'cabors:id,nama'])
             ->select('id', 'jenis_id', 'nama', 'tahun', 'skala_id', 'jenis_event',
                      'penyelenggara', 'lokasi_kegiatan',
                      'tanggal_mulai', 'tanggal_selesai', 'status');
 
         if ($request->month && $request->year) {
-            $query->where(function ($q) use ($request) {
-                $q->whereMonth('tanggal_mulai', $request->month)
-                  ->whereYear('tanggal_mulai', $request->year);
-            })->orWhere(function ($q) use ($request) {
-                $q->whereMonth('tanggal_selesai', $request->month)
-                  ->whereYear('tanggal_selesai', $request->year);
+            // The month window must stay inside a single group, otherwise the
+            // trailing orWhere would escape the approval filter above and leak
+            // unapproved events.
+            $query->where(function ($group) use ($request) {
+                $group->where(function ($q) use ($request) {
+                    $q->whereMonth('tanggal_mulai', $request->month)
+                      ->whereYear('tanggal_mulai', $request->year);
+                })->orWhere(function ($q) use ($request) {
+                    $q->whereMonth('tanggal_selesai', $request->month)
+                      ->whereYear('tanggal_selesai', $request->year);
+                });
             });
         } elseif ($request->year) {
             $query->whereYear('tanggal_mulai', $request->year);
