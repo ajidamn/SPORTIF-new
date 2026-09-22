@@ -8,7 +8,11 @@
         <div class="card-body p-4 text-white">
             <div class="d-flex justify-content-between align-items-center">
                 <div>
-                    <span class="badge bg-white text-primary fw-bold me-2 px-3 py-2 rounded-pill shadow-sm mb-2">${{ $event->jenis_event }}</span>
+                    {{-- Tanda $ di depan sebelumnya ikut tercetak sehingga badge berbunyi "$pelatihan". --}}
+                    <span class="badge bg-white text-primary fw-bold me-2 px-3 py-2 rounded-pill shadow-sm mb-2">{{ ucfirst($event->jenis_event) }}</span>
+                    @if ($event->jenis)
+                        <span class="badge bg-white bg-opacity-25 text-white fw-semibold me-2 px-3 py-2 rounded-pill mb-2">{{ $event->jenis->nama }}</span>
+                    @endif
                     <h3 class="fw-bold mb-1">{{ $event->nama }}</h3>
                     <div class="text-white-50"><i class="bi bi-geo-alt me-1"></i>{{ $event->lokasi_kegiatan ?: '-' }}</div>
                 </div>
@@ -26,14 +30,13 @@
         <div class="col-lg-8">
             <div class="card border-0 shadow-sm h-100">
                 <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
-                    <h5 class="mb-0 fw-bold text-dark"><i class="bi bi-people-fill me-2 text-primary"></i>Daftar Peserta & Hasil</h5>
-                    <div class="d-flex gap-2">
+                    <h5 class="mb-0 fw-bold text-dark"><i class="bi bi-people-fill me-2 text-primary"></i>{{ $mode->judulDaftar() }}</h5>
+                    <div class="d-flex gap-2 flex-wrap">
                         @if(!$isReadOnly)
-                        {{-- Impor dinonaktifkan sementara sampai pencocokan NIK tersedia (B-11);
-                             backend juga menolak permintaan langsung. --}}
-                        <button class="btn btn-outline-secondary btn-sm px-3 rounded-pill shadow-sm" disabled
-                                title="Impor riwayat sementara belum tersedia. Silakan gunakan Tambah Peserta.">
-                            <i class="bi bi-file-earmark-arrow-up me-1"></i>Import
+                        {{-- Menggantikan tombol Import. Endpoint impor berkas tetap nonaktif;
+                             peserta di sini dipilih dari Data Orang yang sudah terdaftar. --}}
+                        <button class="btn btn-success btn-sm px-3 rounded-pill shadow-sm" onclick="openMassalModal()">
+                            <i class="bi bi-people me-1"></i>Tambah Peserta Massal
                         </button>
                         @endif
                         <button class="btn btn-outline-secondary btn-sm px-3 rounded-pill shadow-sm" onclick="exportExcel()">
@@ -53,9 +56,17 @@
                                 <tr>
                                     <th>#</th>
                                     <th>Nama Peserta</th>
-                                    <th>Cabor / Kategori</th>
-                                    <th>Kontingen</th>
-                                    <th>Medali</th>
+                                    @if ($mode->caborBerlaku())
+                                        <th>Cabor / {{ $mode->labelPengelompokan() }}</th>
+                                    @else
+                                        <th>{{ $mode->labelPengelompokan() }}</th>
+                                    @endif
+                                    <th>{{ $mode->adalahPelatihan() ? 'Asal Wilayah' : 'Kontingen' }}</th>
+                                    @if ($mode->medaliBerlaku())
+                                        <th>Medali</th>
+                                    @elseif ($mode->adalahKompetisi())
+                                        <th>Hasil</th>
+                                    @endif
                                     <th class="text-end">Aksi</th>
                                 </tr>
                             </thead>
@@ -68,8 +79,38 @@
             </div>
         </div>
 
-        <!-- Kolom Kanan: Klasemen Medali -->
+        <!-- Kolom Kanan -->
         <div class="col-lg-4">
+            @if (! $mode->medaliBerlaku())
+            {{-- Kegiatan tanpa medali memakai ringkasan jumlah, bukan klasemen.
+                 Tidak ada statistik kelulusan/kehadiran/sertifikat karena
+                 datanya memang tidak ada. --}}
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-header bg-white border-bottom py-3">
+                    <h5 class="mb-0 fw-bold text-dark"><i class="bi bi-people-fill me-2 text-primary"></i>Ringkasan Peserta</h5>
+                </div>
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-3">
+                        <span class="text-muted">Orang unik</span>
+                        <span class="fs-3 fw-bold text-primary" id="ringkasOrangUnik">–</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center border-bottom pb-3 mb-3">
+                        <span class="text-muted">Keikutsertaan tercatat</span>
+                        <span class="fs-4 fw-bold text-dark" id="ringkasKeikutsertaan">–</span>
+                    </div>
+                    <div>
+                        <div class="text-muted mb-2">{{ $mode->labelPengelompokan() }}</div>
+                        <div id="ringkasKelompok" class="d-flex flex-wrap gap-1">
+                            <span class="text-muted small">Memuat…</span>
+                        </div>
+                    </div>
+                    <p class="text-muted small mt-3 mb-0">
+                        Satu orang dapat tercatat lebih dari sekali bila mengikuti
+                        {{ strtolower($mode->labelPengelompokan()) }} yang berbeda, sehingga kedua angka di atas bisa berbeda.
+                    </p>
+                </div>
+            </div>
+            @else
             <div class="card border-0 shadow-sm h-100">
                 <div class="card-header bg-white border-bottom py-3">
                     <h5 class="mb-0 fw-bold text-dark"><i class="bi bi-bar-chart-fill me-2 text-warning"></i>Klasemen Medali</h5>
@@ -97,6 +138,7 @@
                     </div>
                 </div>
             </div>
+            @endif
         </div>
     </div>
 </div>
@@ -114,24 +156,32 @@
                 <div class="modal-body p-4">
                     <div class="row g-3">
                         <div class="col-md-12 position-relative">
-                            <label class="form-label fw-semibold">Cari Atlet (Nama/NIK) <span class="text-danger">*</span></label>
-                            <input class="form-control form-control-lg shadow-sm" id="pesertaSearch" placeholder="Ketik NIK atau nama..." oninput="debounceSearchOrang(this)" autocomplete="off">
-                            <div class="autocomplete-results" id="pesertaResults" style="display:none; position:absolute; z-index:1000; width:95%; background:white; border:1px solid #ddd; border-radius:4px; max-height:200px; overflow-y:auto; box-shadow:0 4px 6px rgba(0,0,0,0.1);"></div>
+                            <label class="form-label fw-semibold">Cari Peserta (Nama / SPORTIF ID) <span class="text-danger">*</span></label>
+                            <input class="form-control form-control-lg shadow-sm" id="pesertaSearch" placeholder="Ketik nama atau SPORTIF ID..." oninput="debounceSearchOrang(this)" autocomplete="off">
+                            <div class="autocomplete-results" id="pesertaResults" style="display:none; position:absolute; z-index:1000; width:95%; background:white; border:1px solid #ddd; border-radius:4px; max-height:220px; overflow-y:auto; box-shadow:0 4px 6px rgba(0,0,0,0.1);"></div>
                             <input type="hidden" id="pesertaOrangId" required>
                             <div id="pesertaSelected" class="mt-2 fw-medium text-success"></div>
                         </div>
+                        @if ($mode->caborBerlaku())
                         <div class="col-md-6">
-                            <label class="form-label fw-semibold">Cabang Olahraga <span class="text-danger">*</span></label>
-                            <select class="form-select shadow-sm" id="pesertaCabor" required>
-                                <option value="">— Pilih Cabor —</option>
+                            <label class="form-label fw-semibold">
+                                Cabang Olahraga
+                                @if ($mode->adalahKompetisi())<span class="text-danger">*</span>@else<span class="text-muted small">(opsional)</span>@endif
+                            </label>
+                            <select class="form-select shadow-sm" id="pesertaCabor" @if($mode->adalahKompetisi()) required @endif>
+                                <option value="">— {{ $mode->adalahKompetisi() ? 'Pilih Cabor' : 'Tanpa Cabor' }} —</option>
                                 @foreach($event->cabors as $c)
                                 <option value="{{ $c->id }}">{{ $c->nama }}</option>
                                 @endforeach
                             </select>
                         </div>
-                        <div class="col-md-6">
-                            <label class="form-label fw-semibold">Kategori / Nomor</label>
-                            <input class="form-control shadow-sm" id="pesertaKategori" placeholder="Contoh: -60kg Gaya Bebas">
+                        @endif
+                        <div class="{{ $mode->caborBerlaku() ? 'col-md-6' : 'col-md-12' }}">
+                            <label class="form-label fw-semibold">{{ $mode->labelPengelompokan() }}</label>
+                            <input class="form-control shadow-sm" id="pesertaKategori" maxlength="150" placeholder="{{ $mode->contohPengelompokan() }}">
+                            @if ($mode->adalahPelatihan())
+                            <div class="form-text text-muted small">Boleh dikosongkan. Satu peserta dapat didaftarkan pada subkegiatan yang berbeda.</div>
+                            @endif
                         </div>
                         <div class="col-md-12">
                             <label class="form-label fw-semibold">Kontingen Asal (Kab/Kota)</label>
@@ -149,10 +199,13 @@
                                 field lain. Untuk mengoreksi kontingen, ajukan aduan kepada Admin Dispora Provinsi.
                             </div>
                         </div>
-                        <div class="col-md-4">
-                            <label class="form-label fw-semibold">Prestasi</label>
+                        @if ($mode->adalahKompetisi())
+                        <div class="{{ $mode->medaliBerlaku() ? 'col-md-4' : 'col-md-6' }}">
+                            <label class="form-label fw-semibold">{{ $mode->medaliBerlaku() ? 'Prestasi' : 'Hasil / Pemenang' }}</label>
                             <input class="form-control shadow-sm" id="pesertaPrestasi" placeholder="Contoh: Juara 1">
                         </div>
+                        @endif
+                        @if ($mode->medaliBerlaku())
                         <div class="col-md-4">
                             <label class="form-label fw-semibold">Perolehan Medali</label>
                             <select class="form-select shadow-sm" id="pesertaMedali">
@@ -162,13 +215,14 @@
                                 <option value="perunggu">🥉 Perunggu</option>
                             </select>
                         </div>
-                        <div class="col-md-4">
-                            <label class="form-label fw-semibold">Tanggal Tanding</label>
+                        @endif
+                        <div class="{{ $mode->adalahKompetisi() ? ($mode->medaliBerlaku() ? 'col-md-4' : 'col-md-6') : 'col-md-6' }}">
+                            <label class="form-label fw-semibold">{{ $mode->adalahPelatihan() ? 'Tanggal' : 'Tanggal Tanding' }}</label>
                             <input type="date" class="form-control shadow-sm" id="pesertaTanggal">
                         </div>
-                        <div class="col-12">
-                            <label class="form-label fw-semibold">Catatan Rekor Waktu / Poin</label>
-                            <input class="form-control shadow-sm" id="pesertaWaktu" placeholder="Contoh: 10.5 Detik">
+                        <div class="{{ $mode->adalahKompetisi() ? 'col-12' : 'col-md-6' }}">
+                            <label class="form-label fw-semibold">{{ $mode->adalahKompetisi() ? 'Catatan Rekor Waktu / Poin' : 'Catatan' }}</label>
+                            <input class="form-control shadow-sm" id="pesertaWaktu" maxlength="1000" placeholder="{{ $mode->adalahKompetisi() ? 'Contoh: 10.5 Detik' : 'Opsional' }}">
                         </div>
                     </div>
                 </div>
@@ -182,115 +236,111 @@
 </div>
 
 @if(!$isReadOnly)
-<!-- Modal Import Excel -->
-<div class="modal fade" id="importModal" tabindex="-1">
-    <div class="modal-dialog modal-lg">
+<!-- Modal Tambah Peserta Massal -->
+{{-- Menggantikan modal Import Excel. Peserta dipilih dari Data Orang yang sudah
+     terdaftar; tidak ada pembuatan orang baru dari teks nama, dan endpoint impor
+     berkas tetap nonaktif. --}}
+<div class="modal fade" id="massalModal" tabindex="-1" aria-labelledby="massalModalLabel">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
         <div class="modal-content border-0 shadow">
             <div class="modal-header text-white bg-success bg-gradient">
-                <h5 class="modal-title fw-bold"><i class="bi bi-file-earmark-arrow-up me-2"></i>Import Data Peserta</h5>
-                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                <h5 class="modal-title fw-bold" id="massalModalLabel">
+                    <i class="bi bi-people me-2"></i>Tambah Peserta Massal
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
             </div>
-            <div class="modal-body p-4">
-                <div class="alert alert-warning">
-                    <i class="bi bi-exclamation-triangle me-1"></i>Impor riwayat sementara belum tersedia. Silakan gunakan Tambah Peserta.
-                </div>
-                <div class="alert alert-info border-0 shadow-sm d-flex align-items-center mb-3">
-                    <i class="bi bi-info-circle-fill fs-4 me-3"></i>
-                    <div>
-                        Pastikan Anda menggunakan format Excel yang benar. <strong>NIK atau Nama</strong> peserta harus sudah terdaftar di sistem.
-                        <br>
-                        <a href="/api/v1/events/{{ $event->id }}/riwayat/template" class="btn btn-sm btn-light mt-2 rounded-pill fw-bold text-primary">
-                            <i class="bi bi-download me-1"></i>Download Template Excel
-                        </a>
-                    </div>
-                </div>
+            <form id="massalForm" onsubmit="simpanMassal(event)">
+                <div class="modal-body p-4">
 
-                <!-- Tata Cara Pengisian (Accordion) -->
-                <div class="accordion mb-4 shadow-sm" id="accordionInstruksi">
-                    <div class="accordion-item border-0">
-                        <h2 class="accordion-header" id="headingInstruksi">
-                            <button class="accordion-button collapsed fw-bold text-dark bg-light" type="button" data-bs-toggle="collapse" data-bs-target="#collapseInstruksi">
-                                <i class="bi bi-journal-text text-primary me-2"></i>Tata Cara Pengisian & Referensi Data
-                            </button>
-                        </h2>
-                        <div id="collapseInstruksi" class="accordion-collapse collapse" data-bs-parent="#accordionInstruksi">
-                            <div class="accordion-body bg-white text-secondary" style="font-size: 0.9rem;">
-                                <p>Pastikan Anda mengetik data pada Excel <strong>Sama Persis</strong> dengan referensi di bawah ini (huruf besar/kecil diabaikan, namun spasi harus pas).</p>
-                                <ul>
-                                    <li><strong>NIK / NAMA:</strong> Wajib diisi. NIK (16 digit) lebih diprioritaskan. Peserta harus sudah ada di master data Orang.</li>
-                                    <li>
-                                        <strong>CABOR:</strong> Wajib disi dengan salah satu cabang olahraga di event ini.
-                                        <div class="mt-1 p-2 bg-light border rounded" style="max-height: 100px; overflow-y: auto;">
-                                            @foreach($event->cabors as $c)
-                                                <span class="badge bg-secondary me-1 mb-1">{{ $c->nama }}</span>
-                                            @endforeach
-                                        </div>
-                                    </li>
-                                    <li><strong>KATEGORI_PERTANDINGAN:</strong> Bebas (Opsional). Contoh: <code>-60kg Putra</code>, <code>Ganda Campuran</code>.</li>
-                                    <li>
-                                        <strong>KONTINGEN_KAB_KOTA:</strong> (Opsional). Nama kontingen harus sesuai database: 
-                                        <div class="mt-1 p-2 bg-light border rounded" style="max-height: 100px; overflow-y: auto;" id="refKabKota">
-                                            <em class="text-muted">Memuat data...</em>
-                                        </div>
-                                    </li>
-                                    <li><strong>PRESTASI:</strong> Bebas (Opsional). Contoh: <code>Juara 1</code>, <code>Runner Up</code>.</li>
-                                    <li><strong>MEDALI:</strong> (Opsional). Hanya menerima nilai: <code>emas</code>, <code>perak</code>, <code>perunggu</code>, atau <code>-</code> (strip/kosong).</li>
-                                    <li><strong>TANGGAL_MEDALI:</strong> (Opsional). Format penulisan tanggal Excel biasa (cth: <code>YYYY-MM-DD</code>).</li>
-                                    <li><strong>KETERANGAN:</strong> Bebas (Opsional).</li>
-                                </ul>
+                    <p class="text-muted small">
+                        Atribut di bawah berlaku untuk seluruh peserta yang dipilih.
+                        Hasil individu seperti {{ $mode->medaliBerlaku() ? 'medali dan prestasi' : 'hasil' }}
+                        dicatat belakangan per peserta, bukan di sini.
+                    </p>
+
+                    <div class="row g-3">
+                        @if ($mode->caborBerlaku())
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="massalCabor">
+                                Cabang Olahraga
+                                @if ($mode->adalahKompetisi())<span class="text-danger">*</span>@else<span class="text-muted small">(opsional)</span>@endif
+                            </label>
+                            <select class="form-select shadow-sm" id="massalCabor" @if($mode->adalahKompetisi()) required @endif>
+                                <option value="">— {{ $mode->adalahKompetisi() ? 'Pilih Cabor' : 'Tanpa Cabor' }} —</option>
+                                @foreach($event->cabors as $c)
+                                <option value="{{ $c->id }}">{{ $c->nama }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        @endif
+
+                        <div class="{{ $mode->caborBerlaku() ? 'col-md-6' : 'col-md-12' }}">
+                            <label class="form-label fw-semibold" for="massalKategori">{{ $mode->labelPengelompokan() }}</label>
+                            <input class="form-control shadow-sm" id="massalKategori" maxlength="150"
+                                   placeholder="{{ $mode->contohPengelompokan() }}">
+                            <div class="form-text text-muted small">
+                                Boleh dikosongkan. Orang yang sama boleh didaftarkan lagi pada
+                                {{ strtolower($mode->labelPengelompokan()) }} yang berbeda.
                             </div>
                         </div>
-                    </div>
-                </div>
 
-                <form id="importForm" onsubmit="handleImport(event)">
-                    <div class="mb-4">
-                        <label class="form-label fw-bold text-secondary">Pilih File Excel (.xlsx, .xls)</label>
-                        <input type="file" class="form-control form-control-lg shadow-sm" id="importFile" accept=".xlsx, .xls, .csv" required>
-                    </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="massalKabKota">{{ $mode->adalahPelatihan() ? 'Asal Wilayah' : 'Kontingen' }} (Kab/Kota)</label>
+                            <select class="form-select shadow-sm" id="massalKabKota">
+                                <option value="">— Opsional —</option>
+                            </select>
+                            <div id="massalKontingenHint" class="form-text text-muted small d-none">
+                                <i class="bi bi-info-circle me-1"></i>Akun Anda hanya dapat mencatat wilayah sendiri.
+                            </div>
+                        </div>
 
-                    <div id="importSummary" style="display:none;" class="mb-4">
-                        <h6 class="fw-bold">Ringkasan Hasil Import</h6>
-                        <div class="d-flex gap-3 text-center">
-                            <div class="p-3 bg-light rounded shadow-sm flex-fill">
-                                <h4 class="text-secondary mb-0 fw-bold" id="resTotal">0</h4>
-                                <small>Total Diproses</small>
-                            </div>
-                            <div class="p-3 bg-success bg-opacity-10 text-success rounded shadow-sm flex-fill">
-                                <h4 class="mb-0 fw-bold" id="resBerhasil">0</h4>
-                                <small>Berhasil Disimpan</small>
-                            </div>
-                            <div class="p-3 bg-danger bg-opacity-10 text-danger rounded shadow-sm flex-fill">
-                                <h4 class="mb-0 fw-bold" id="resGagal">0</h4>
-                                <small>Gagal/Diabaikan</small>
-                            </div>
+                        <div class="col-md-6">
+                            <label class="form-label fw-semibold" for="massalTanggal">Tanggal</label>
+                            <input type="date" class="form-control shadow-sm" id="massalTanggal">
                         </div>
                     </div>
 
-                    <div id="importErrors" style="display:none;" class="mt-4">
-                        <h6 class="fw-bold text-danger"><i class="bi bi-exclamation-triangle me-1"></i>Detail Data Gagal</h6>
-                        <div class="table-responsive" style="max-height: 250px;">
-                            <table class="table table-sm table-bordered table-striped" style="font-size: 0.85rem;">
-                                <thead class="table-light" style="position: sticky; top: 0;">
-                                    <tr>
-                                        <th>Baris Excel</th>
-                                        <th>Data (NIK / Nama)</th>
-                                        <th>Alasan Gagal</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="errorTableBody"></tbody>
-                            </table>
+                    <hr class="my-4">
+
+                    <div class="position-relative">
+                        <label class="form-label fw-semibold" for="massalSearch">Cari dan pilih peserta</label>
+                        <input class="form-control form-control-lg shadow-sm" id="massalSearch" autocomplete="off"
+                               placeholder="Ketik nama atau SPORTIF ID..." oninput="debounceCariMassal(this)"
+                               onkeydown="navigasiHasilMassal(event)" aria-describedby="massalBantuan"
+                               aria-autocomplete="list" aria-expanded="false" aria-controls="massalResults" role="combobox">
+                        <div id="massalBantuan" class="form-text text-muted small">
+                            Minimal 2 huruf. Gunakan panah atas/bawah lalu Enter untuk memilih.
+                        </div>
+                        <div id="massalResults" role="listbox"
+                             style="display:none; position:absolute; z-index:1080; width:100%; background:white; border:1px solid #ddd; border-radius:6px; max-height:260px; overflow-y:auto; box-shadow:0 6px 12px rgba(0,0,0,.12);"></div>
+                    </div>
+
+                    <div class="mt-3">
+                        <div class="d-flex justify-content-between align-items-center mb-2">
+                            <span class="fw-semibold">Peserta terpilih</span>
+                            <span class="badge bg-primary rounded-pill" id="massalJumlah">0</span>
+                        </div>
+                        <div id="massalChips" class="d-flex flex-wrap gap-2 p-3 border rounded bg-light"
+                             style="min-height:64px;" aria-live="polite">
+                            <span class="text-muted small">Belum ada peserta dipilih.</span>
                         </div>
                     </div>
 
-                    <div class="text-end mt-4">
-                        <button type="button" class="btn btn-outline-secondary rounded-pill px-4 me-2" data-bs-dismiss="modal">Tutup</button>
-                        <button type="submit" class="btn btn-success rounded-pill px-4 shadow-sm" id="btnProsesImport">
-                            <i class="bi bi-upload me-1"></i>Proses Import
-                        </button>
-                    </div>
-                </form>
-            </div>
+                    <div id="massalRingkasan" class="alert alert-info mt-3 mb-0 d-none small"></div>
+                    <div id="massalError" class="alert alert-danger mt-3 mb-0 d-none small" role="alert"></div>
+                    <div id="massalSukses" class="alert alert-success mt-3 mb-0 d-none small" role="status"></div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <a href="/admin/orang" target="_blank" rel="noopener"
+                       class="btn btn-outline-secondary rounded-pill px-4 me-auto">
+                        <i class="bi bi-box-arrow-up-right me-1"></i>Buka Data Orang
+                    </a>
+                    <button type="button" class="btn btn-outline-secondary rounded-pill px-4" data-bs-dismiss="modal">Batal</button>
+                    <button type="submit" class="btn btn-success rounded-pill px-4 shadow-sm" id="btnSimpanMassal" disabled>
+                        <i class="bi bi-save me-1"></i>Simpan Peserta
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
@@ -302,6 +352,9 @@
 <script>
 const eventId = {{ $event->id }};
 const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+// Mode kegiatan dihitung server (App\Support\ModeKegiatan). JavaScript tidak
+// pernah menebak sendiri dari jenis_event.
+const MODE = @json($mode->toArray());
 // Akun kab/kota hanya boleh mencatat kontingen wilayahnya sendiri; koreksi
 // kontingen wilayah lain diajukan lewat aduan ke Admin Dispora Provinsi.
 const wilayahAkun = {{ auth()->user()?->kab_kota_id ? (int) auth()->user()->kab_kota_id : 'null' }};
@@ -391,14 +444,17 @@ document.addEventListener('DOMContentLoaded', async () => {
             { data:'peserta.nama', defaultContent:'', render:(v,t,r)=> r.peserta
                 ? `<strong>${r.peserta.nama}</strong>`
                 : `<span class="text-muted fst-italic">Data peserta tidak tersedia</span>` },
-            { data:'cabor.nama', render:(v,t,r)=>`<span class="badge bg-primary bg-opacity-10 text-primary">${v||'-'}</span><br><small class="text-muted">${r.kategori||'-'}</small>` },
+            // Kolom pengelompokan: cabor ikut hanya bila domainnya mengenal cabor.
+            MODE.cabor_berlaku
+                ? { data:'cabor.nama', render:(v,t,r)=>`<span class="badge bg-primary bg-opacity-10 text-primary">${v||'-'}</span><br><small class="text-muted">${r.kategori||'-'}</small>` }
+                : { data:'kategori', render:v=> v ? `<span class="badge bg-primary bg-opacity-10 text-primary">${v}</span>` : '<span class="text-muted">-</span>' },
             { data:'kab_kota.name', defaultContent:'<span class="text-muted">-</span>' },
-            { data:'medali', render:v=>{
+            ...(MODE.medali_berlaku ? [{ data:'medali', render:v=>{
                 if(v==='emas') return '<span class="badge bg-warning text-dark border border-warning shadow-sm"><i class="bi bi-award-fill me-1"></i>Emas</span>';
                 if(v==='perak') return '<span class="badge bg-secondary text-white shadow-sm"><i class="bi bi-award-fill me-1"></i>Perak</span>';
                 if(v==='perunggu') return '<span class="badge text-white shadow-sm" style="background:#cd7f32"><i class="bi bi-award-fill me-1"></i>Perunggu</span>';
                 return '<span class="text-muted">-</span>';
-            }},
+            }}] : (MODE.adalah_kompetisi ? [{ data:'prestasi', defaultContent:'<span class="text-muted">-</span>' }] : [])),
             { data:null, orderable:false, className:'text-end', render:(d,t,r)=>`
                 ${(!@json($isReadOnly) && bolehKelolaRiwayat(r)) ? `
                 <button class="btn btn-sm btn-outline-primary" onclick="editPeserta(${r.id})" title="Edit"><i class="bi bi-pencil"></i></button>
@@ -411,10 +467,42 @@ document.addEventListener('DOMContentLoaded', async () => {
             `}
         ],
         drawCallback: function() {
-            rebuildKlasemen(this.api().rows().data().toArray());
+            const baris = this.api().rows().data().toArray();
+            if (MODE.medali_berlaku) {
+                rebuildKlasemen(baris);
+            } else {
+                rebuildRingkasan(baris);
+            }
         }
     });
 });
+
+// Ringkasan untuk kegiatan tanpa medali. Jumlah keikutsertaan sengaja
+// dibedakan dari jumlah orang unik: satu orang boleh tercatat pada beberapa
+// subkegiatan atau nomor.
+function rebuildRingkasan(data) {
+    const elOrang = document.getElementById('ringkasOrangUnik');
+    const elIkut = document.getElementById('ringkasKeikutsertaan');
+    const elKelompok = document.getElementById('ringkasKelompok');
+    if (!elOrang || !elIkut) return;
+
+    const rows = data || [];
+    const orangUnik = new Set(rows.map(r => r.orang_id).filter(v => v !== null && v !== undefined));
+
+    elOrang.textContent = orangUnik.size;
+    elIkut.textContent = rows.length;
+
+    const kelompok = {};
+    rows.forEach(r => {
+        const k = (r.kategori || '').trim() || '(tanpa ' + MODE.label_pengelompokan.toLowerCase() + ')';
+        kelompok[k] = (kelompok[k] || 0) + 1;
+    });
+
+    const daftar = Object.keys(kelompok).sort();
+    elKelompok.innerHTML = daftar.length === 0
+        ? '<span class="text-muted small">Belum ada peserta.</span>'
+        : daftar.map(k => `<span class="badge bg-secondary bg-opacity-10 text-dark border">${lolosHtml(k)} <span class="fw-bold">${kelompok[k]}</span></span>`).join('');
+}
 
 function rebuildKlasemen(data) {
     const table = document.getElementById('klasemenBody');
@@ -482,14 +570,15 @@ async function editPeserta(id) {
     document.getElementById('pesertaSearch').disabled = true;
     document.getElementById('pesertaSelected').innerHTML = `<small class="text-success"><i class="bi bi-check-circle me-1"></i>Edit data untuk atlet ini</small>`;
     
-    document.getElementById('pesertaCabor').value = r.cabor_id || '';
-    document.getElementById('pesertaKategori').value = r.kategori || '';
+    const setNilai = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    setNilai('pesertaCabor', r.cabor_id || '');
+    setNilai('pesertaKategori', r.kategori || '');
     kontingenLama = r.kab_kota_id || null;
     terapkanTampilanKontingen(r.kab_kota?.name || null);
-    document.getElementById('pesertaPrestasi').value = r.prestasi || '';
-    document.getElementById('pesertaMedali').value = r.medali || '-';
-    document.getElementById('pesertaTanggal').value = r.tanggal || '';
-    document.getElementById('pesertaWaktu').value = r.waktu || '';
+    setNilai('pesertaPrestasi', r.prestasi || '');
+    setNilai('pesertaMedali', r.medali || '-');
+    setNilai('pesertaTanggal', r.tanggal || '');
+    setNilai('pesertaWaktu', r.waktu || '');
     
     new bootstrap.Modal(document.getElementById('pesertaModal')).show();
 }
@@ -498,15 +587,19 @@ async function savePeserta(e) {
     e.preventDefault();
     const id = document.getElementById('riwayatId').value;
     const orangId = document.getElementById('pesertaOrangId').value;
+    // Field yang tidak berlaku untuk mode ini memang tidak dirender, sehingga
+    // nilainya tidak pernah ikut terkirim — medali tidak pernah menyentuh
+    // Pelatihan, dan cabor tidak menyentuh domain tanpa cabor.
+    const nilai = (id) => document.getElementById(id)?.value ?? null;
     const payload = {
         event_id: eventId,
-        cabor_id: document.getElementById('pesertaCabor').value,
-        kategori: document.getElementById('pesertaKategori').value,
-        prestasi: document.getElementById('pesertaPrestasi').value,
-        medali: document.getElementById('pesertaMedali').value,
-        tanggal: document.getElementById('pesertaTanggal').value,
-        waktu: document.getElementById('pesertaWaktu').value,
+        kategori: nilai('pesertaKategori'),
+        tanggal: nilai('pesertaTanggal'),
+        waktu: nilai('pesertaWaktu'),
     };
+    if (MODE.cabor_berlaku) payload.cabor_id = nilai('pesertaCabor');
+    if (MODE.adalah_kompetisi) payload.prestasi = nilai('pesertaPrestasi');
+    if (MODE.medali_berlaku) payload.medali = nilai('pesertaMedali');
 
     // Kontingen wilayah lain tidak pernah ikut dikirim: nilainya dipertahankan
     // server. Kontingen kosong pada akun kab/kota diisi wilayah akun oleh server.
@@ -577,27 +670,37 @@ async function doSearchOrang(input) {
     if(q.length < 2) { resEl.style.display = 'none'; return; }
     
     try {
-        const r = await fetch(`/api/v1/cari-orang?q=${encodeURIComponent(q)}`);
-        const list = await r.json();
-        
+        const r = await fetch(`/api/v1/cari-orang?q=${encodeURIComponent(q)}&limit=10`, {headers:{'Accept':'application/json'}});
+        const res = await r.json();
+        const list = res.data || [];
+
+        // Hasil pencarian sengaja hanya memuat nama, SPORTIF ID, dan wilayah —
+        // cukup untuk membedakan nama kembar tanpa memunculkan NIK atau kontak.
         if(!list.length) {
-            resEl.innerHTML = '<div class="p-2 text-danger"><i class="bi bi-exclamation-triangle me-1"></i>Atlet tidak ditemukan</div>';
+            resEl.innerHTML = `<div class="p-3 small">
+                <div class="text-danger mb-2"><i class="bi bi-exclamation-triangle me-1"></i>Orang tidak ditemukan.</div>
+                <div class="text-muted">Daftarkan lebih dulu melalui Data Orang.</div>
+                <a href="/admin/orang" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary rounded-pill mt-2">
+                    <i class="bi bi-box-arrow-up-right me-1"></i>Buka Data Orang
+                </a>
+            </div>`;
         } else {
             resEl.innerHTML = list.map(o=>`
-                <div class="p-2 border-bottom" style="cursor:pointer;" onclick="selectOrang('${o.id}','${o.nama.replace(/'/g, "\\'")}','${o.nik||''}')" onmouseover="this.style.background='#f8f9fa'" onmouseout="this.style.background='white'">
-                    <div class="fw-bold">${o.nama}</div>
-                    <div class="small text-muted">${o.nik||'No NIK'} · ${o.domisili?.name||'-'}</div>
+                <div class="p-2 border-bottom" style="cursor:pointer;" onclick="selectOrang(${o.id}, this)" data-nama="${lolosHtml(o.nama)}" onmouseover="this.style.background='#f8f9fa'" onmouseout="this.style.background='white'">
+                    <div class="fw-bold">${lolosHtml(o.nama)}</div>
+                    <div class="small text-muted">${lolosHtml(o.sportif_id||'Tanpa SPORTIF ID')} · ${lolosHtml(o.wilayah||'Wilayah tidak tercatat')}</div>
                 </div>`).join('');
         }
         resEl.style.display = 'block';
     } catch(e) {}
 }
 
-window.selectOrang = function(id, nama, nik) {
+window.selectOrang = function(id, el) {
+    const nama = el?.dataset?.nama || '';
     document.getElementById('pesertaOrangId').value = id;
-    document.getElementById('pesertaSearch').value = `${nama} (${nik})`;
+    document.getElementById('pesertaSearch').value = nama;
     document.getElementById('pesertaResults').style.display = 'none';
-    document.getElementById('pesertaSelected').innerHTML = `<i class="bi bi-check-circle-fill me-1"></i>Atlet Terpilih: ${nama}`;
+    document.getElementById('pesertaSelected').innerHTML = `<i class="bi bi-check-circle-fill me-1"></i>Peserta terpilih: ${lolosHtml(nama)}`;
 }
 
 // Close autocomplete when clicking outside
@@ -608,82 +711,274 @@ document.addEventListener('click', function(e) {
 });
 
 // ==========================
-// EXPORT & IMPORT EXCEL
+// EXPORT
 // ==========================
 function exportExcel() {
     window.location.href = `/api/v1/events/${eventId}/riwayat/export`;
 }
 
-function openImportModal() {
-    document.getElementById('importForm').reset();
-    document.getElementById('importSummary').style.display = 'none';
-    document.getElementById('importErrors').style.display = 'none';
-    document.getElementById('errorTableBody').innerHTML = '';
-    document.getElementById('btnProsesImport').disabled = false;
-    new bootstrap.Modal(document.getElementById('importModal')).show();
+// ==========================
+// TAMBAH PESERTA MASSAL
+// ==========================
+// Menggantikan alur Import Excel. Peserta dipilih dari Data Orang yang sudah
+// terdaftar; tidak ada orang yang dibuat dari teks nama.
+let massalTerpilih = [];      // [{id, nama, sportif_id, wilayah}]
+let massalTimer = null;
+let massalUrutan = 0;         // penanda urutan permintaan pencarian
+let massalUrutanTerakhir = 0; // urutan respons terakhir yang diterima
+let massalSorot = -1;         // indeks hasil yang sedang disorot papan ketik
+let massalHasil = [];
+let massalSedangSimpan = false;
+
+function openMassalModal() {
+    massalTerpilih = [];
+    massalHasil = [];
+    massalSorot = -1;
+    document.getElementById('massalForm').reset();
+    document.getElementById('massalResults').style.display = 'none';
+    document.getElementById('massalError').classList.add('d-none');
+    document.getElementById('massalSukses').classList.add('d-none');
+    document.getElementById('massalRingkasan').classList.add('d-none');
+
+    const sel = document.getElementById('massalKabKota');
+    if (sel) {
+        sel.innerHTML = '<option value="">— Opsional —</option>';
+        kabKotaCache.forEach(k => {
+            if (!wilayahAkun || Number(k.id) === Number(wilayahAkun)) {
+                sel.add(new Option(k.name, k.id));
+            }
+        });
+        if (wilayahAkun) {
+            sel.value = wilayahAkun;
+            document.getElementById('massalKontingenHint').classList.remove('d-none');
+        }
+    }
+
+    gambarChipMassal();
+    new bootstrap.Modal(document.getElementById('massalModal')).show();
 }
 
-async function handleImport(e) {
-    e.preventDefault();
-    const btn = document.getElementById('btnProsesImport');
-    const file = document.getElementById('importFile').files[0];
-    if(!file) return;
+function gambarChipMassal() {
+    const wadah = document.getElementById('massalChips');
+    const jumlah = document.getElementById('massalJumlah');
+    const tombol = document.getElementById('btnSimpanMassal');
 
-    btn.disabled = true;
-    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Memproses...';
+    jumlah.textContent = massalTerpilih.length;
+    tombol.disabled = massalSedangSimpan || massalTerpilih.length === 0;
 
-    const formData = new FormData();
-    formData.append('file', file);
+    if (massalTerpilih.length === 0) {
+        wadah.innerHTML = '<span class="text-muted small">Belum ada peserta dipilih.</span>';
+        document.getElementById('massalRingkasan').classList.add('d-none');
+        return;
+    }
+
+    wadah.innerHTML = massalTerpilih.map(o => `
+        <span class="badge bg-white border text-dark d-inline-flex align-items-center gap-2 py-2 px-3 rounded-pill">
+            <span>
+                <span class="fw-semibold">${lolosHtml(o.nama)}</span>
+                <span class="text-muted small ms-1">${lolosHtml(o.sportif_id || '-')}${o.wilayah ? ' · ' + lolosHtml(o.wilayah) : ''}</span>
+            </span>
+            <button type="button" class="btn-close btn-sm" aria-label="Hapus ${lolosHtml(o.nama)} dari pilihan"
+                    onclick="hapusPilihanMassal(${o.id})"></button>
+        </span>`).join('');
+
+    const ringkas = document.getElementById('massalRingkasan');
+    const kelompok = document.getElementById('massalKategori').value.trim();
+    const caborEl = document.getElementById('massalCabor');
+    const caborTeks = caborEl && caborEl.value ? caborEl.options[caborEl.selectedIndex].text : null;
+
+    ringkas.innerHTML = `<i class="bi bi-info-circle me-1"></i>
+        <strong>${massalTerpilih.length}</strong> orang akan ditambahkan sebagai
+        <strong>${massalTerpilih.length}</strong> keikutsertaan
+        ${caborTeks ? ' pada cabor <strong>' + lolosHtml(caborTeks) + '</strong>' : ''}
+        ${kelompok ? ' dengan ' + MODE.label_pengelompokan.toLowerCase() + ' <strong>' + lolosHtml(kelompok) + '</strong>' : ''}.`;
+    ringkas.classList.remove('d-none');
+}
+
+window.hapusPilihanMassal = function (id) {
+    massalTerpilih = massalTerpilih.filter(o => Number(o.id) !== Number(id));
+    gambarChipMassal();
+};
+
+function lolosHtml(teks) {
+    return String(teks ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[c]);
+}
+
+function debounceCariMassal(input) {
+    clearTimeout(massalTimer);
+    massalTimer = setTimeout(() => cariMassal(input.value), 300);
+}
+
+async function cariMassal(q) {
+    const wadah = document.getElementById('massalResults');
+    const kotak = document.getElementById('massalSearch');
+    q = (q || '').trim();
+
+    if (q.length < 2) {
+        wadah.style.display = 'none';
+        kotak.setAttribute('aria-expanded', 'false');
+        return;
+    }
+
+    const urutan = ++massalUrutan;
 
     try {
-        const r = await fetch(`/api/v1/events/${eventId}/riwayat/import`, {
-            method: 'POST',
-            headers: {
-                'X-CSRF-TOKEN': csrfToken,
-                'Accept': 'application/json'
-            },
-            body: formData
+        const r = await fetch(`/api/v1/cari-orang?q=${encodeURIComponent(q)}&limit=15`, {
+            headers: { 'Accept': 'application/json' }
         });
-
         const res = await r.json();
 
-        if (r.ok) {
-            document.getElementById('importSummary').style.display = 'block';
-            document.getElementById('resTotal').innerText = res.total || 0;
-            document.getElementById('resBerhasil').innerText = res.berhasil || 0;
-            document.getElementById('resGagal').innerText = res.gagal || 0;
+        // Respons yang datang terlambat tidak boleh menimpa hasil terbaru.
+        if (urutan < massalUrutanTerakhir) return;
+        massalUrutanTerakhir = urutan;
 
-            if (res.gagal > 0 && res.detail_gagal) {
-                const tbody = document.getElementById('errorTableBody');
-                tbody.innerHTML = res.detail_gagal.map(g => `
-                    <tr>
-                        <td class="text-center">${g.baris}</td>
-                        <td>
-                            NIK: ${g.data?.nik || '-'}<br>
-                            Nama: ${g.data?.nama || '-'}
-                            ${g.data?.kontingen ? `<br><small class="text-muted">Kontingen: ${g.data.kontingen}</small>` : ''}
-                        </td>
-                        <td class="text-danger">${g.alasan}</td>
-                    </tr>
-                `).join('');
-                document.getElementById('importErrors').style.display = 'block';
-            } else {
-                document.getElementById('importErrors').style.display = 'none';
-            }
+        massalHasil = (res.data || []);
+        massalSorot = -1;
 
-            dt.ajax.reload();
+        if (massalHasil.length === 0) {
+            wadah.innerHTML = `<div class="p-3 small">
+                <div class="text-danger mb-2"><i class="bi bi-exclamation-triangle me-1"></i>Tidak ada orang yang cocok.</div>
+                <div class="text-muted">Peserta harus terdaftar lebih dulu di Data Orang.</div>
+                <a href="/admin/orang" target="_blank" rel="noopener" class="btn btn-sm btn-outline-primary rounded-pill mt-2">
+                    <i class="bi bi-box-arrow-up-right me-1"></i>Daftarkan lewat Data Orang
+                </a>
+            </div>`;
         } else {
-            alert(res.message || 'Gagal memproses file import.');
+            wadah.innerHTML = massalHasil.map((o, i) => barisHasilMassal(o, i)).join('')
+                + (res.lagi ? `<div class="p-2 small text-muted text-center border-top">Menampilkan ${massalHasil.length} dari ${res.total}. Persempit kata kunci.</div>` : '');
         }
-    } catch (error) {
-        alert('Terjadi kesalahan jaringan.');
-    } finally {
-        btn.disabled = false;
-        btn.innerHTML = '<i class="bi bi-upload me-1"></i>Proses Import';
+
+        wadah.style.display = 'block';
+        kotak.setAttribute('aria-expanded', 'true');
+    } catch (e) {
+        wadah.innerHTML = '<div class="p-3 small text-danger">Gagal memuat hasil pencarian.</div>';
+        wadah.style.display = 'block';
     }
 }
+
+function barisHasilMassal(o, i) {
+    const sudah = massalTerpilih.some(x => Number(x.id) === Number(o.id));
+    return `<div class="p-2 border-bottom hasil-massal ${massalSorot === i ? 'bg-light' : ''}"
+                 role="option" id="massal-opt-${i}" aria-selected="${massalSorot === i}"
+                 style="cursor:${sudah ? 'not-allowed' : 'pointer'};opacity:${sudah ? .5 : 1}"
+                 ${sudah ? '' : `onclick="pilihOrangMassal(${i})"`}>
+        <div class="fw-semibold">${lolosHtml(o.nama)}${sudah ? ' <span class="badge bg-secondary ms-1">sudah dipilih</span>' : ''}</div>
+        <div class="small text-muted">${lolosHtml(o.sportif_id || 'Tanpa SPORTIF ID')} · ${lolosHtml(o.wilayah || 'Wilayah tidak tercatat')}</div>
+    </div>`;
+}
+
+window.pilihOrangMassal = function (i) {
+    const o = massalHasil[i];
+    if (!o) return;
+    if (massalTerpilih.some(x => Number(x.id) === Number(o.id))) return;
+
+    massalTerpilih.push(o);
+    document.getElementById('massalSearch').value = '';
+    document.getElementById('massalResults').style.display = 'none';
+    document.getElementById('massalSearch').setAttribute('aria-expanded', 'false');
+    document.getElementById('massalSearch').focus();
+    gambarChipMassal();
+};
+
+function navigasiHasilMassal(e) {
+    const wadah = document.getElementById('massalResults');
+    if (wadah.style.display === 'none' || massalHasil.length === 0) return;
+
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        massalSorot = e.key === 'ArrowDown'
+            ? Math.min(massalSorot + 1, massalHasil.length - 1)
+            : Math.max(massalSorot - 1, 0);
+        wadah.innerHTML = massalHasil.map((o, i) => barisHasilMassal(o, i)).join('');
+        document.getElementById(`massal-opt-${massalSorot}`)?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && massalSorot >= 0) {
+        e.preventDefault();
+        pilihOrangMassal(massalSorot);
+    } else if (e.key === 'Escape') {
+        wadah.style.display = 'none';
+    }
+}
+
+async function simpanMassal(e) {
+    e.preventDefault();
+    if (massalSedangSimpan || massalTerpilih.length === 0) return;
+
+    const btn = document.getElementById('btnSimpanMassal');
+    const galat = document.getElementById('massalError');
+    const sukses = document.getElementById('massalSukses');
+    galat.classList.add('d-none');
+    sukses.classList.add('d-none');
+
+    const caborEl = document.getElementById('massalCabor');
+    const payload = {
+        orang_ids: massalTerpilih.map(o => Number(o.id)),
+        kategori: document.getElementById('massalKategori').value || null,
+        tanggal: document.getElementById('massalTanggal').value || null,
+    };
+    if (caborEl && caborEl.value) payload.cabor_id = Number(caborEl.value);
+
+    const kontingen = document.getElementById('massalKabKota').value;
+    if (kontingen) payload.kab_kota_id = Number(kontingen);
+
+    massalSedangSimpan = true;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>Menyimpan...';
+
+    try {
+        const r = await fetch(`/api/v1/events/${eventId}/peserta`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': csrfToken
+            },
+            body: JSON.stringify(payload)
+        });
+        const res = await r.json().catch(() => ({}));
+
+        if (r.ok) {
+            sukses.textContent = res.message || 'Peserta berhasil ditambahkan.';
+            sukses.classList.remove('d-none');
+            massalTerpilih = [];
+            gambarChipMassal();
+            dt.ajax.reload(null, false);
+            setTimeout(() => {
+                bootstrap.Modal.getInstance(document.getElementById('massalModal'))?.hide();
+            }, 1200);
+        } else {
+            // Pilihan dan isian sengaja dipertahankan agar bisa diperbaiki.
+            let pesan = res.message || 'Gagal menyimpan peserta.';
+            if (res.errors) {
+                pesan = Object.values(res.errors).flat().join(' ');
+            }
+            galat.textContent = pesan;
+            galat.classList.remove('d-none');
+        }
+    } catch (err) {
+        galat.textContent = 'Terjadi kesalahan jaringan. Pilihan Anda tidak hilang, silakan coba simpan lagi.';
+        galat.classList.remove('d-none');
+    } finally {
+        massalSedangSimpan = false;
+        btn.innerHTML = '<i class="bi bi-save me-1"></i>Simpan Peserta';
+        gambarChipMassal();
+    }
+}
+
+// Tutup daftar hasil saat klik di luar.
+document.addEventListener('click', function (e) {
+    if (!e.target.closest('#massalSearch') && !e.target.closest('#massalResults')) {
+        const wadah = document.getElementById('massalResults');
+        if (wadah) {
+            wadah.style.display = 'none';
+            document.getElementById('massalSearch')?.setAttribute('aria-expanded', 'false');
+        }
+    }
+});
 </script>
 <style>
 .autocomplete-item:hover { background: #f8f9fa; }
+.hasil-massal:hover { background: #f8f9fa; }
 </style>
 @endpush

@@ -211,7 +211,11 @@
                         Menampilkan <b class="angka">{{ number_format($peserta->firstItem(), 0, ',', '.') }}–{{ number_format($peserta->lastItem(), 0, ',', '.') }}</b>
                         dari <b class="angka">{{ number_format($peserta->total(), 0, ',', '.') }}</b> baris peserta
                     </span>
-                    <span class="teks-halus">Peraih medali lebih dulu</span>
+                    {{-- Urutannya: peraih medali lebih dulu, lalu kategori, lalu urutan
+                         pencatatan. Pada pelatihan yang tidak mencatat medali, yang
+                         benar-benar menentukan adalah kategori/subkegiatan, jadi
+                         keterangannya mengikuti itu agar tidak menyesatkan. --}}
+                    <span class="teks-halus">{{ $bentuk === 'pelatihan' ? 'Urut menurut subkegiatan' : 'Peraih medali lebih dulu' }}</span>
                 </div>
 
                 <div class="kartu-hasil animasi-masuk">

@@ -13,6 +13,16 @@ use Illuminate\Cache\RateLimiting\Limit;
 class AppServiceProvider extends ServiceProvider
 {
     /**
+     * Penanda bahwa broadcast sudah gagal pada permintaan ini, sehingga
+     * penerima berikutnya tidak perlu menunggu batas waktu yang sama.
+     * Lingkupnya satu proses/permintaan, dan direset oleh pemanggil bila perlu.
+     */
+    public static bool $broadcastGagal = false;
+
+    /** Jumlah broadcast yang dilewati setelah kegagalan pertama. */
+    public static int $broadcastDilewati = 0;
+
+    /**
      * Register any application services.
      */
     public function register(): void
@@ -45,22 +55,44 @@ class AppServiceProvider extends ServiceProvider
             
             // Kita hanya broadcast jika channel notifikasi mendukung array (dimana toArray() digunakan)
             if (method_exists($notification, 'toArray') && $notifiable instanceof \App\Models\User) {
-                $data = $notification->toArray($notifiable);
-                $unreadCount = $notifiable->unreadNotifications()->count();
-                
-                // Tambahkan ID notifikasi yang baru disimpan di DB
-                $data['id'] = $event->response ? $event->response->id : null;
-                $data['time'] = 'Baru saja';
-                
                 // Broadcast bersifat pelengkap (badge realtime). Server websocket
                 // yang mati tidak boleh menggagalkan aksi yang sudah tersimpan.
                 // Galat database tidak pernah ditelan: dilempar ulang.
+                //
+                // NewNotification memakai ShouldBroadcastNow, sehingga tiap
+                // penerima memicu satu panggilan HTTP sinkron ke server
+                // websocket. Ketika server itu mati, tiap panggilan baru gagal
+                // setelah batas waktu koneksi (sekitar 2 detik), dan satu event
+                // berpenerima banyak sanggup menembus max_execution_time —
+                // request mati padahal datanya sudah ter-commit, lalu antarmuka
+                // menampilkan "gagal" yang menyesatkan.
+                //
+                // Karena itu kegagalan pertama mematikan percobaan berikutnya
+                // untuk request ini: rugi maksimalnya satu batas waktu, bukan
+                // satu per penerima. Saat server websocket hidup, tidak ada
+                // yang berubah.
+                if (self::$broadcastGagal) {
+                    self::$broadcastDilewati++;
+                    return;
+                }
+
+                $data = $notification->toArray($notifiable);
+                $unreadCount = $notifiable->unreadNotifications()->count();
+
+                // Tambahkan ID notifikasi yang baru disimpan di DB
+                $data['id'] = $event->response ? $event->response->id : null;
+                $data['time'] = 'Baru saja';
+
                 try {
                     event(new NewNotification($notifiable->id, $data, $unreadCount));
                 } catch (\Illuminate\Database\QueryException $e) {
                     throw $e;
                 } catch (\Throwable $e) {
-                    \Illuminate\Support\Facades\Log::warning('Broadcast notifikasi dilewati: ' . $e->getMessage());
+                    self::$broadcastGagal = true;
+                    \Illuminate\Support\Facades\Log::warning(
+                        'Broadcast notifikasi dilewati: ' . $e->getMessage()
+                        . ' — percobaan broadcast berikutnya pada permintaan ini ikut dilewati.'
+                    );
                 }
             }
         });

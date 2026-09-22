@@ -292,13 +292,20 @@ class RiwayatEventAuthorizationTest extends TestCase
         $response = $this->actAs($adminA)->getJson('/api/v1/cari-orang?q=Atlet');
         $response->assertStatus(200);
 
-        $ids = collect($response->json())->pluck('id')->all();
+        // Respons pencarian kini berbentuk {data, total, page, limit, lagi}.
+        $ids = collect($response->json('data'))->pluck('id')->all();
 
         $this->assertContains($orangA->id, $ids, 'Admin wilayah sendiri harus tetap menemukan atletnya.');
         $this->assertNotContains($orangB->id, $ids, 'Pencarian tidak boleh membocorkan orang wilayah lain.');
     }
 
-    public function test_cari_orang_by_nik_does_not_leak_other_region()
+    /**
+     * Pencarian berdasarkan NIK sudah dihapus seluruhnya: kolom itu tersimpan
+     * terenkripsi sehingga LIKE tidak pernah cocok, dan menyertakannya berarti
+     * mengirim NIK ke klien. Tes ini menjaga keduanya — tidak bocor lintas
+     * wilayah, dan NIK tidak pernah ikut pada payload.
+     */
+    public function test_cari_orang_tidak_pernah_memakai_atau_mengirim_nik()
     {
         ['kabA' => $kabA, 'kabB' => $kabB] = $this->fixture();
 
@@ -314,9 +321,18 @@ class RiwayatEventAuthorizationTest extends TestCase
         $response = $this->actAs($adminA)->getJson('/api/v1/cari-orang?q=3573010101990001');
         $response->assertStatus(200);
 
-        $ids = collect($response->json())->pluck('id')->all();
+        $ids = collect($response->json('data'))->pluck('id')->all();
 
         $this->assertNotContains($orangBerNikB->id, $ids, 'Pencarian NIK tidak boleh membocorkan orang wilayah lain.');
+        $response->assertDontSee('3573010101990001', false);
+
+        // Hasil untuk wilayah sendiri pun tidak pernah memuat kunci NIK.
+        $milikSendiri = $this->actAs($adminA)->getJson('/api/v1/cari-orang?q=Atlet');
+        foreach ($milikSendiri->json('data') as $baris) {
+            $this->assertArrayNotHasKey('nik', $baris);
+            $this->assertArrayHasKey('sportif_id', $baris);
+            $this->assertArrayHasKey('wilayah', $baris);
+        }
     }
 
     // ─────────────────────────────────────────────────────────────

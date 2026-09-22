@@ -10,6 +10,7 @@ use App\Models\Orang;
 use App\Models\RiwayatEvent;
 use App\Models\User;
 use App\Models\EventEditLog;
+use App\Support\ModeKegiatan;
 use App\Traits\KontingenRiwayatPolicy;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -155,25 +156,44 @@ class EventController extends Controller
                 'ip_address' => $request->ip(),
             ]);
 
-            if ($event->approval_status === 'pending') {
-                $this->notifyApprovalNeeded($event);
-            } else {
-                $this->notifyEventCreated($event);
-            }
-
             LogSistem::catat('CREATE', 'Event', "Menambah event: {$event->nama}", null, $event->toArray());
             DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
+
+            // Berkas diunggah sebelum transaksi dibuka, jadi ia tidak ikut
+            // dibatalkan rollback. Dibersihkan di sini supaya kegagalan tidak
+            // meninggalkan berkas yatim di storage.
+            if (!empty($data['dokumen_pendukung'])) {
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($data['dokumen_pendukung']);
+            }
+
             return response()->json(['message' => 'Gagal menyimpan: ' . $e->getMessage()], 500);
         }
+
+        // Notifikasi sengaja dikirim SETELAH commit. Sebelumnya ia berada di
+        // dalam transaksi, sehingga satu kesalahan saat menyusun isi notifikasi
+        // membatalkan event yang sebenarnya sudah sah — persis yang terjadi
+        // pada rute notifikasi yang salah nama.
+        $this->kirimNotifikasi(
+            fn () => $event->approval_status === 'pending'
+                ? $this->notifyApprovalNeeded($event)
+                : $this->notifyEventCreated($event),
+            "pembuatan event #{$event->id}"
+        );
 
         return response()->json($event->load(['jenis', 'skala', 'cabors', 'creator']), 201);
     }
 
     public function show(Event $event)
     {
-        return response()->json($event->load(['jenis', 'skala', 'cabors', 'riwayat.orang', 'riwayat.cabor', 'riwayat.pelatih']));
+        $event->load(['jenis', 'skala', 'cabors', 'riwayat.orang', 'riwayat.cabor', 'riwayat.pelatih']);
+
+        // `mode` ditambahkan supaya modal detail tidak menebak sendiri dari
+        // jenis_event. Kunci lain tidak berubah.
+        return response()->json(
+            $event->toArray() + ['mode' => ModeKegiatan::untuk($event)->toArray()]
+        );
     }
 
     public function update(Request $request, Event $event)
@@ -222,6 +242,14 @@ class EventController extends Controller
             ], 422);
         }
 
+        // Perubahan jenis/domain pada event yang sudah berisi data ditolak bila
+        // membuat data lama tidak kompatibel. Menyembunyikannya di tampilan
+        // saja tidak cukup, dan tidak ada hasil historis yang dihapus otomatis.
+        $galatKompatibilitas = $this->periksaKompatibilitasPerubahan($event, $data);
+        if ($galatKompatibilitas !== null) {
+            return response()->json(['message' => $galatKompatibilitas], 422);
+        }
+
         if ($request->hasFile('dokumen_pendukung')) {
             $data['dokumen_pendukung'] = $request->file('dokumen_pendukung')->store('events/dokumen', 'public');
         }
@@ -251,6 +279,85 @@ class EventController extends Controller
         return response()->json($event->load(['jenis', 'skala', 'cabors']));
     }
 
+
+    /**
+     * Menolak perubahan jenis atau domain event yang membuat data lama tidak
+     * kompatibel.
+     *
+     * Yang dijaga ada tiga: cabor yang tercatat pada keikutsertaan tidak boleh
+     * menjadi mustahil karena domainnya berganti; medali yang sudah tercatat
+     * tidak boleh menjadi mustahil karena kegiatannya bukan kompetisi lagi;
+     * dan daftar cabor event tidak boleh melepas cabor yang masih dirujuk
+     * keikutsertaan. Perubahan yang tetap kompatibel dibiarkan berjalan.
+     *
+     * Tidak ada baris historis yang dihapus atau diubah di sini — permintaannya
+     * yang ditolak, datanya dibiarkan apa adanya.
+     *
+     * @return string|null  pesan penolakan, atau null bila boleh dilanjutkan
+     */
+    private function periksaKompatibilitasPerubahan(Event $event, array $data): ?string
+    {
+        $jenisEventBaru = (string) ($data['jenis_event'] ?? $event->jenis_event);
+        $jenisIdBaru = (int) ($data['jenis_id'] ?? $event->jenis_id);
+
+        $domainBaru = $jenisIdBaru === (int) $event->jenis_id
+            ? ($event->jenis?->nama ?? $event->jenis()->value('nama'))
+            : \App\Models\Jenis::whereKey($jenisIdBaru)->value('nama');
+
+        $modeBaru = ModeKegiatan::dariNilai($jenisEventBaru, $domainBaru);
+
+        $riwayat = RiwayatEvent::where('event_id', $event->id);
+
+        // 1. Domain baru tidak mengenal cabor, tetapi keikutsertaan lama memakai cabor.
+        if (! $modeBaru->caborBerlaku()) {
+            $berCabor = (clone $riwayat)->whereNotNull('cabor_id')->count();
+
+            if ($berCabor > 0) {
+                return "Domain \"{$domainBaru}\" tidak memakai cabang olahraga, sedangkan {$berCabor} "
+                    . 'keikutsertaan peserta pada kegiatan ini masih tercatat dengan cabor. '
+                    . 'Kosongkan cabor pada baris-baris itu lebih dulu, atau biarkan domainnya seperti semula. '
+                    . 'Tidak ada data yang dihapus oleh penolakan ini.';
+            }
+
+            if (! empty($data['cabor_ids'])) {
+                return "Domain \"{$domainBaru}\" tidak memakai cabang olahraga, "
+                    . 'sehingga daftar cabor kegiatan harus dikosongkan.';
+            }
+        }
+
+        // 2. Kegiatan tidak lagi berbasis medali, tetapi medali sudah tercatat.
+        if (! $modeBaru->medaliBerlaku()) {
+            $berMedali = (clone $riwayat)->whereIn('medali', ['emas', 'perak', 'perunggu'])->count();
+
+            if ($berMedali > 0) {
+                return "Kegiatan ini sudah memiliki {$berMedali} catatan medali, sedangkan "
+                    . "jenis \"{$jenisEventBaru}\""
+                    . ($modeBaru->caborBerlaku() ? '' : " pada domain \"{$domainBaru}\"")
+                    . ' tidak memakai medali. Kosongkan medali pada baris-baris itu lebih dulu '
+                    . 'bila perubahan ini memang dikehendaki. Tidak ada medali yang dihapus otomatis.';
+            }
+        }
+
+        // 3. Daftar cabor baru melepas cabor yang masih dirujuk keikutsertaan.
+        if (array_key_exists('cabor_ids', $data)) {
+            $caborBaru = array_map('intval', $data['cabor_ids'] ?? []);
+
+            $caborTerpakai = (clone $riwayat)->whereNotNull('cabor_id')
+                ->distinct()->pluck('cabor_id')->map('intval')->all();
+
+            $dilepas = array_values(array_diff($caborTerpakai, $caborBaru));
+
+            if ($dilepas !== []) {
+                $nama = Cabor::whereIn('id', $dilepas)->pluck('nama')->implode(', ');
+
+                return 'Cabang olahraga berikut masih dipakai keikutsertaan peserta pada kegiatan ini: '
+                    . $nama . '. Hapus atau pindahkan keikutsertaannya lebih dulu sebelum '
+                    . 'mengeluarkan cabor tersebut dari daftar kegiatan.';
+            }
+        }
+
+        return null;
+    }
 
     // ── Cabor filter by jenis_id ─────────────────────────────
 
@@ -679,7 +786,9 @@ class EventController extends Controller
         ]);
         LogSistem::catat('APPROVE', 'Event', "Approve event: {$event->nama}");
 
-        $this->notifyEventApproved($event);
+        // Persetujuan sudah tersimpan sebelum baris ini; kegagalan notifikasi
+        // tidak boleh membuat antarmuka menyatakan persetujuannya gagal.
+        $this->kirimNotifikasi(fn () => $this->notifyEventApproved($event), "persetujuan event #{$event->id}");
 
         return response()->json(['message' => 'Event berhasil disetujui', 'event' => $event->fresh()]);
     }
@@ -703,7 +812,11 @@ class EventController extends Controller
         ]);
         LogSistem::catat('REJECT', 'Event', "Reject event: {$event->nama}. Alasan: {$request->alasan}");
 
-        $this->notifyEventRejected($event, $request->alasan);
+        // Sama seperti approve: penolakan sudah tersimpan sebelum baris ini.
+        $this->kirimNotifikasi(
+            fn () => $this->notifyEventRejected($event, $request->alasan),
+            "penolakan event #{$event->id}"
+        );
 
         return response()->json(['message' => 'Event ditolak']);
     }
@@ -714,6 +827,28 @@ class EventController extends Controller
     }
 
     // ── Notifikasi Helper ────────────────────────────────────
+
+    /**
+     * Menjalankan pengiriman notifikasi yang sudah berada di luar transaksi.
+     *
+     * Kegagalan di sini dicatat sebagai galat, bukan diteruskan ke pengguna,
+     * karena perubahan datanya sudah ter-commit: melaporkan "gagal menyimpan"
+     * pada titik ini akan menyesatkan dan mendorong percobaan ulang yang
+     * menghasilkan duplikat. Ini bukan menelan exception agar terlihat
+     * berhasil — yang dilaporkan berhasil memang benar-benar tersimpan, dan
+     * kegagalan notifikasinya tetap terekam di log.
+     */
+    private function kirimNotifikasi(callable $kirim, string $konteks): void
+    {
+        try {
+            $kirim();
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error(
+                "Notifikasi gagal dikirim untuk {$konteks}: {$e->getMessage()}",
+                ['exception' => $e]
+            );
+        }
+    }
 
     private function notifyApprovalNeeded(Event $event)
     {

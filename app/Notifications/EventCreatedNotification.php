@@ -50,7 +50,7 @@ class EventCreatedNotification extends Notification
             'type'    => 'event_created',
             'title'   => 'Event Baru',
             'message' => "Event baru \"{$this->event->nama}\" telah ditambahkan.",
-            'url'     => route('events.peserta', $this->event->id),
+            'url'     => route('admin.events.peserta', $this->event->id),
             'icon'    => 'bi-calendar-plus',
             'color'   => 'info',
         ];

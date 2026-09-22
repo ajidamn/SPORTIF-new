@@ -155,7 +155,13 @@ class ImportRiwayatDisabledTest extends TestCase
         $this->assertDatabaseCount('riwayat_event', 0);
     }
 
-    public function test_tombol_impor_dinonaktifkan_pada_halaman_peserta()
+    /**
+     * Tombol impor sebelumnya masih dirender dalam keadaan disabled beserta
+     * pesan penjelasnya. Sekarang tombol itu diganti "Tambah Peserta Massal",
+     * sehingga tidak ada lagi jalan masuk impor dari halaman ini — dan
+     * endpoint-nya tetap ditolak backend (diuji terpisah di berkas ini).
+     */
+    public function test_tidak_ada_jalan_masuk_impor_pada_halaman_peserta()
     {
         $f = $this->fixture();
 
@@ -165,7 +171,11 @@ class ImportRiwayatDisabledTest extends TestCase
         $response = $this->actAs($adminA)->get("/admin/events/{$f['event']->id}/peserta");
         $response->assertStatus(200);
 
-        $response->assertSee(self::PESAN, false);
         $response->assertDontSee('onclick="openImportModal()"', false);
+        $response->assertDontSee('id="importModal"', false);
+        $response->assertDontSee('riwayat/import', false);
+
+        // Penggantinya memilih peserta dari Data Orang, bukan mengunggah berkas.
+        $response->assertSee('Tambah Peserta Massal', false);
     }
 }

@@ -53,7 +53,7 @@ class EventApprovedNotification extends Notification
             'type'    => 'event_approved',
             'title'   => 'Event Disetujui',
             'message' => "Event \"{$this->event->nama}\" telah disetujui.",
-            'url'     => route('events.peserta', $this->event->id),
+            'url'     => route('admin.events.peserta', $this->event->id),
             'icon'    => 'bi-check-circle',
             'color'   => 'success',
         ];

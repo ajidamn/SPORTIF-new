@@ -63,6 +63,9 @@ Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'do
         Route::put('events/{event}', [Api\EventController::class, 'update']);
         Route::delete('events/{event}', [Api\EventController::class, 'destroy']);
         Route::post('events/{event}/riwayat/import', [Api\EventController::class, 'importRiwayat']);
+        // Tambah peserta massal. Bukan impor berkas: pesertanya dipilih dari
+        // Data Orang yang sudah terdaftar, satu transaksi untuk seluruh batch.
+        Route::post('events/{event}/peserta', [Api\RiwayatEventController::class, 'storeBatchForEvent']);
     });
 
     // Riwayat Event CRUD
