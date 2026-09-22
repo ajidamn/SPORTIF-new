@@ -392,16 +392,37 @@
     <script src="https://js.pusher.com/8.2.0/pusher.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/laravel-echo@1.16.1/dist/echo.iife.js"></script>
     <script>
-        window.Pusher = Pusher;
-        window.Echo = new Echo({
-            broadcaster: 'reverb',
-            key: '{{ env("REVERB_APP_KEY") }}',
-            wsHost: '{{ env("REVERB_HOST", "127.0.0.1") }}',
-            wsPort: {{ env("REVERB_PORT", 8080) }},
-            wssPort: {{ env("REVERB_PORT", 8080) }},
-            forceTLS: {{ env("REVERB_SCHEME", "http") === "https" ? "true" : "false" }},
-            enabledTransports: ['ws', 'wss'],
-        });
+        // Nilai dibaca dari config, bukan env(): di VPS `config:cache` membuat
+        // env() mengembalikan null sehingga key-nya kosong dan Echo tidak pernah
+        // dapat terhubung.
+        //
+        // Realtime bersifat pelengkap. Bila skrip Pusher gagal dimuat (misalnya
+        // diblokir jaringan) atau Reverb mati, halaman tetap harus berfungsi —
+        // termasuk seluruh formulir. Karena itu inisialisasinya dijaga, dan
+        // window.Echo dibiarkan tidak terdefinisi alih-alih diisi objek tiruan.
+        (function () {
+            'use strict';
+
+            if (typeof Pusher === 'undefined' || typeof Echo === 'undefined') {
+                console.warn('Realtime dilewati: klien Pusher/Echo tidak termuat.');
+                return;
+            }
+
+            try {
+                window.Pusher = Pusher;
+                window.Echo = new Echo({
+                    broadcaster: 'reverb',
+                    key: @json(config('broadcasting.connections.reverb.key')),
+                    wsHost: @json(config('broadcasting.connections.reverb.options.host', '127.0.0.1')),
+                    wsPort: @json((int) config('broadcasting.connections.reverb.options.port', 8080)),
+                    wssPort: @json((int) config('broadcasting.connections.reverb.options.port', 8080)),
+                    forceTLS: @json(config('broadcasting.connections.reverb.options.scheme', 'http') === 'https'),
+                    enabledTransports: ['ws', 'wss'],
+                });
+            } catch (e) {
+                console.warn('Realtime dilewati: ' + e.message);
+            }
+        })();
     </script>
     <script>
         // CSRF for all AJAX
@@ -515,7 +536,10 @@
 
         // WebSocket listener for notifications
         const userId = {{ auth()->id() ?? 'null' }};
-        if (userId) {
+        // Lonceng realtime hanya dipasang bila Echo benar-benar terbentuk.
+        // Sebelumnya baris ini melempar "window.Echo.private is not a function"
+        // dan menghentikan sisa skrip pada halaman.
+        if (userId && window.Echo && typeof window.Echo.private === 'function') {
             window.Echo.private(`App.Models.User.${userId}`)
                 .listen('NewNotification', (e) => {
                     // Update badge

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" width="160" height="120" role="img" aria-label="Logo belum tersedia">
+  <rect width="160" height="120" fill="#eef2f6"/>
+  <rect x="34" y="28" width="92" height="64" rx="8" fill="none" stroke="#b6c4d0" stroke-width="4"/>
+  <circle cx="60" cy="52" r="9" fill="#b6c4d0"/>
+  <path d="M40 86l24-24 18 18 12-12 18 18z" fill="#b6c4d0"/>
+</svg>

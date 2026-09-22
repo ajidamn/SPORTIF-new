@@ -261,7 +261,7 @@ const PAGES = {
             { title:'Aktif', data:'is_active', render:v=>`<span class="badge-status ${v?'badge-active':'badge-inactive'}">${v?'Aktif':'Non-Aktif'}</span>` },
             { title:'Aksi', data:null, orderable:false, render:(d,t,r)=>actionBtns(r.id, r.deleted_at) }
         ],
-        tabs: ['Data Pribadi','Status Olahraga','Riwayat Event'],
+        tabs: ['Data Pribadi','Status Orang','Riwayat Event'],
         filters: [
             {name:'jenis_id',label:'Jenis Domain',type:'select',cache:'_jenisCache',optionKey:'id',optionLabel:'nama',onchange:'adminFilterJenisChanged'},
             {name:'peran_id',label:'Peran',type:'select',cache:'_peranCache',optionKey:'id',optionLabel:'nama'},
@@ -1193,7 +1193,7 @@ async function buildOrangTabs(data) {
     <div class="row g-3">
         <div class="col-md-3 text-center">
             <div class="mb-2">
-                <img id="orangFotoPreview" src="${data?.foto ? '/storage/' + data.foto : '/assets/img/default-avatar.png'}" class="img-thumbnail rounded-circle" style="width: 120px; height: 120px; object-fit: cover;">
+                <img id="orangFotoPreview" src="${data?.foto ? '/storage/' + data.foto : '/img/avatar-placeholder.svg'}" class="img-thumbnail rounded-circle" style="width: 120px; height: 120px; object-fit: cover;">
             </div>
             <label class="btn btn-sm btn-outline-primary w-100">
                 <i class="bi bi-camera me-1"></i>Pilih Foto
@@ -1248,7 +1248,7 @@ async function buildOrangTabs(data) {
             </select></div>
     </div>`;
 
-    // Tab 1: Status Olahraga (multi-row)
+    // Tab 1: Status Orang (multi-row)
     const t1 = document.getElementById('tabSection_1');
     const existingStatus = data?.status_list || [];
     const hideWriteUI = _isViewMode || isReadOnly;
@@ -1264,6 +1264,11 @@ async function buildOrangTabs(data) {
     <div id="statusContainer">
         ${existingStatus.length ? existingStatus.map((s,i)=>buildStatusRow(s,i)).join('') : buildStatusRow(null,0)}
     </div>`;
+
+    // Penghitung baris disetel ulang mengikuti jumlah baris yang baru dirender.
+    // Tanpa ini, membuka ulang modal membuat "Tambah Status" memakai indeks yang
+    // sudah terpakai sehingga id dan name-nya bertabrakan.
+    statusRowCount = Math.max(existingStatus.length, 1);
 
     // Tab 2: Riwayat Event (read + tambah)
     const t2 = document.getElementById('tabSection_2');
@@ -1314,9 +1319,14 @@ async function buildOrangTabs(data) {
             <button type="button" class="btn btn-sm btn-success" onclick="saveRiwayat(${data.id})">
                 <i class="bi bi-check me-1"></i>Simpan Riwayat
             </button>
-            <button type="button" class="btn btn-sm btn-light" onclick="document.getElementById('riwayatForm').style.display='none'">Batal</button>
+            <button type="button" class="btn btn-sm btn-light" onclick="tutupRiwayatForm()">Batal</button>
         </div>
     </div>`;
+
+    // Baris riwayat selalu dibangun ulang mulai indeks 0, jadi penghitungnya
+    // ikut disetel ulang agar "Tambah Baris" tidak memakai indeks yang sudah ada.
+    riwayatRowCount = 1;
+    segarkanWajibRiwayat();
 }
 
 function buildStatusRow(data, idx) {
@@ -1441,6 +1451,92 @@ function buildRiwayatRow(idx) {
 
 function addRiwayatRow() {
     document.getElementById('riwayatRows').insertAdjacentHTML('beforeend', buildRiwayatRow(riwayatRowCount++));
+    segarkanWajibRiwayat();
+}
+
+// ═══════════════════════════════════════════════════════════
+// WAJIB LINTAS TAB
+// ═══════════════════════════════════════════════════════════
+// Formulir riwayat event berada di dalam <form id="crudForm"> yang sama dengan
+// tab Data Pribadi dan Status Orang, padahal ia punya tombol "Simpan Riwayat"
+// sendiri dan isinya TIDAK ikut pada payload tombol Simpan utama.
+//
+// Akibatnya, `required` pada rv_event_0 membuat peramban menolak submit utama
+// dengan "An invalid form control with name='rv_event_0' is not focusable",
+// karena elemennya berada di tab tersembunyi. Validasi bawaan tidak dimatikan;
+// yang diperbaiki adalah KAPAN `required` itu berlaku dan memastikan elemen
+// yang salah benar-benar terlihat sebelum peramban memfokuskannya.
+
+/** Field selain event pada satu baris riwayat. */
+function _fieldRiwayatSelainEvent(row, idx) {
+    return ['rv_cabor', 'rv_kategori', 'rv_prestasi', 'rv_tanggal', 'rv_keterangan']
+        .map(n => row.querySelector(`[name="${n}_${idx}"]`))
+        .filter(Boolean);
+}
+
+/** Baris riwayat dianggap terisi bila ada satu saja field yang bernilai. */
+function riwayatBarisTerisi(row, idx) {
+    const medali = row.querySelector(`[name="rv_medali_${idx}"]`);
+    const medaliTerisi = medali && medali.value && medali.value !== '-';
+
+    return medaliTerisi || _fieldRiwayatSelainEvent(row, idx).some(el => (el.value || '').trim() !== '');
+}
+
+/**
+ * Menyetel `required` pada pilihan Event hanya bila barisnya memang sedang
+ * diisi dan formulir riwayatnya terbuka. Baris placeholder yang seluruhnya
+ * kosong tidak pernah menghalangi penyimpanan, dan tidak dikirim sebagai
+ * riwayat baru.
+ */
+function segarkanWajibRiwayat() {
+    const formRiwayat = document.getElementById('riwayatForm');
+    const wadah = document.getElementById('riwayatRows');
+    if (!wadah) return;
+
+    const terbuka = !!formRiwayat && formRiwayat.style.display !== 'none';
+
+    wadah.querySelectorAll('[id^="riwayatRow_"]').forEach(row => {
+        const idx = row.id.split('_')[1];
+        const eventEl = row.querySelector(`[name="rv_event_${idx}"]`);
+        if (!eventEl) return;
+
+        const perluEvent = terbuka && riwayatBarisTerisi(row, idx);
+        eventEl.required = perluEvent;
+
+        if (perluEvent && !eventEl.value) {
+            eventEl.setCustomValidity('Baris riwayat ini sudah diisi. Pilih event-nya, atau kosongkan kembali baris tersebut.');
+        } else {
+            eventEl.setCustomValidity('');
+        }
+    });
+}
+
+/** Menampilkan tab yang memuat sebuah elemen agar dapat difokuskan. */
+function tampilkanTabUntukElemen(el) {
+    const seksi = el.closest?.('.tab-content-section');
+    if (!seksi) return;
+
+    const semua = Array.from(document.querySelectorAll('.tab-content-section'));
+    const idx = semua.indexOf(seksi);
+    if (idx >= 0 && !seksi.classList.contains('active')) switchTab(idx);
+
+    // Sub-formulir riwayat bisa masih tersembunyi walau tabnya sudah aktif.
+    const formRiwayat = el.closest?.('#riwayatForm');
+    if (formRiwayat && formRiwayat.style.display === 'none') formRiwayat.style.display = 'block';
+}
+
+/**
+ * Dipanggil sebelum validasi bawaan berjalan (klik tombol Simpan terjadi lebih
+ * dulu daripada constraint validation). Tujuannya membuat elemen yang akan
+ * ditolak peramban sudah terlihat, sehingga pesannya muncul di tempat yang
+ * benar alih-alih gagal fokus.
+ */
+function siapkanValidasiSebelumSimpan() {
+    segarkanWajibRiwayat();
+
+    const form = document.getElementById('crudForm');
+    const salah = form?.querySelector(':invalid');
+    if (salah) tampilkanTabUntukElemen(salah);
 }
 
 async function filterRiwayatCabor(eventSelect, idx) {
@@ -1457,6 +1553,18 @@ async function filterRiwayatCabor(eventSelect, idx) {
 
 function showRiwayatForm(orangId) {
     document.getElementById('riwayatForm').style.display='block';
+    segarkanWajibRiwayat();
+}
+
+/**
+ * Menutup sub-formulir riwayat sekaligus melepas `required` yang tertinggal.
+ * Tanpa ini, menutup formulir dengan baris setengah terisi akan meninggalkan
+ * elemen wajib yang tersembunyi dan menggagalkan tombol Simpan utama.
+ */
+function tutupRiwayatForm() {
+    const form = document.getElementById('riwayatForm');
+    if (form) form.style.display = 'none';
+    segarkanWajibRiwayat();
 }
 
 async function deleteRiwayat(riwayatId, orangId) {
@@ -1473,8 +1581,22 @@ async function saveRiwayat(orangId) {
 
     for (const row of rows) {
         const idx = row.id.split('_')[1];
-        const eventId = row.querySelector(`[name="rv_event_${idx}"]`)?.value;
-        if (!eventId) continue;
+        const eventEl = row.querySelector(`[name="rv_event_${idx}"]`);
+        const eventId = eventEl?.value;
+
+        // Baris kosong seluruhnya memang dilewati — itu placeholder. Tetapi
+        // baris yang sudah diisi sebagian tanpa event tidak boleh hilang diam-diam.
+        if (!eventId) {
+            if (riwayatBarisTerisi(row, idx)) {
+                segarkanWajibRiwayat();
+                tampilkanTabUntukElemen(eventEl);
+                setTimeout(() => { try { eventEl.focus(); eventEl.reportValidity(); } catch (e) {} }, 0);
+                toast('error', 'Ada baris riwayat yang sudah diisi tetapi belum memilih event.');
+                return;
+            }
+            continue;
+        }
+
         items.push({
             event_id:  eventId,
             cabor_id:  row.querySelector(`[name="rv_cabor_${idx}"]`)?.value || null,
@@ -1904,6 +2026,49 @@ async function onEventJenisChange() {
 
 // ═══ FORM SUBMIT ════════════════════════════════════════
 let isFormSubmitting = false;
+let _invalidSedangDitangani = false;
+
+// Klik tombol Simpan terjadi sebelum peramban menjalankan constraint
+// validation, jadi di sinilah `required` pada baris riwayat disegarkan dan tab
+// yang memuat elemen bermasalah dibuka lebih dulu.
+document.getElementById('btnSave')?.addEventListener('click', siapkanValidasiSebelumSimpan);
+
+// Mengisi salah satu field riwayat membuat pilihan Event-nya menjadi wajib,
+// dan mengosongkannya kembali melepaskan kewajiban itu.
+document.getElementById('formFields')?.addEventListener('input', function (e) {
+    if (e.target?.name?.startsWith('rv_')) segarkanWajibRiwayat();
+});
+document.getElementById('formFields')?.addEventListener('change', function (e) {
+    if (e.target?.name?.startsWith('rv_')) segarkanWajibRiwayat();
+});
+
+// Jaring pengaman untuk SELURUH tab, bukan hanya riwayat: begitu peramban
+// menandai sebuah field wajib tidak valid, tabnya dibuka lalu fokus diarahkan
+// ke sana. Tanpa ini, field wajib di tab mana pun yang sedang tersembunyi akan
+// menggagalkan submit tanpa penjelasan yang dapat dilihat pengguna.
+document.getElementById('crudForm')?.addEventListener('invalid', function (e) {
+    const el = e.target;
+    if (!el || _invalidSedangDitangani) return;
+
+    // Peramban menentukan elemen mana yang dapat difokuskan pada saat yang sama
+    // dengan pengiriman event ini, sehingga membuka tab di sini saja masih
+    // menyisakan galat "is not focusable" di konsol. Karena itu gelembung
+    // bawaannya ditahan, tabnya dibuka, lalu fokus dan pesan divalidasi ulang
+    // setelah tata letaknya benar-benar diperbarui.
+    _invalidSedangDitangani = true;
+    e.preventDefault();
+    tampilkanTabUntukElemen(el);
+
+    requestAnimationFrame(() => {
+        try {
+            el.scrollIntoView({ block: 'center', behavior: 'auto' });
+            el.focus({ preventScroll: true });
+            el.reportValidity();
+        } catch (err) { /* elemen mungkin sudah dilepas dari DOM */ }
+        _invalidSedangDitangani = false;
+    });
+}, true);
+
 document.getElementById('crudForm').addEventListener('submit', async function(e) {
     e.preventDefault();
     if (isFormSubmitting) return;
@@ -2261,13 +2426,10 @@ async function submitMultiTabForm() {
             });
         });
         
-        // Append status items as JSON string to the FormData so the API can parse it easily, 
-        // OR append them as arrays. Let's append as array indices:
-        statusItems.forEach((item, i) => {
-            Object.keys(item).forEach(k => {
-                if(item[k] !== null) formData.append(`status_list[${i}][${k}]`, item[k]);
-            });
-        });
+        // Status orang TIDAK disimpan lewat /api/v1/orang: endpoint itu tidak
+        // pernah membaca status_list, sehingga statusnya dulu hilang diam-diam.
+        // Penyimpanannya memakai endpoint khusus yang sudah ada beserta
+        // otorisasi jenis/cabor-nya sendiri.
 
         if (editingId) formData.append('_method', 'PUT');
 
@@ -2277,9 +2439,35 @@ async function submitMultiTabForm() {
             headers:{'X-CSRF-TOKEN':csrfToken,'Accept':'application/json'},
             body: formData
         });
-        
+
         if (!r.ok) { const e=await r.json(); Swal.fire({icon:'error',title:'Gagal',html:e.errors?Object.values(e.errors).flat().join('<br>'):e.message}); return; }
         const saved = await r.json();
+
+        const orangId = editingId || saved?.id;
+
+        // Batch kosong tidak dikirim: endpoint menolaknya, dan mengirim daftar
+        // kosong berarti menghapus status yang sudah ada hanya karena tabnya
+        // tidak diisi.
+        if (orangId && statusItems.length) {
+            const rs = await fetch(`/api/v1/orang/${orangId}/status/batch`, {
+                method: 'POST',
+                headers: {'X-CSRF-TOKEN':csrfToken,'Content-Type':'application/json','Accept':'application/json'},
+                body: JSON.stringify({ items: statusItems })
+            });
+
+            if (!rs.ok) {
+                const e = await rs.json().catch(()=>({}));
+                // Data pribadinya sudah tersimpan, jadi pesannya harus jujur:
+                // yang gagal hanya bagian statusnya.
+                Swal.fire({
+                    icon: 'warning',
+                    title: 'Data orang tersimpan, status gagal',
+                    html: e.errors ? Object.values(e.errors).flat().join('<br>') : (e.message || 'Status orang gagal disimpan.')
+                });
+                reloadTable();
+                return;
+            }
+        }
 
         bootstrap.Modal.getInstance(document.getElementById('formModal'))?.hide();
         toast('success', editingId?'Data orang diperbarui':'Orang berhasil ditambahkan');
@@ -2725,7 +2913,7 @@ async function buildOrangReportView(data) {
         <div class="card-body p-4 position-relative">
             <div class="position-absolute top-0 end-0 p-3">${badgeAktif}</div>
             <div class="d-flex flex-column flex-md-row align-items-center gap-4">
-                <img src="${data.foto ? '/storage/' + data.foto : '/assets/img/default-avatar.png'}" 
+                <img src="${data.foto ? '/storage/' + data.foto : '/img/avatar-placeholder.svg'}"
                      class="img-thumbnail rounded-circle shadow-sm" 
                      style="width: 130px; height: 130px; object-fit: cover;">
                 <div class="text-center text-md-start">
@@ -2779,7 +2967,7 @@ async function buildOrangReportView(data) {
     <!-- STATUS OLAHRAGA -->
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-header bg-white border-bottom py-3">
-            <h6 class="mb-0 fw-bold text-success"><i class="bi bi-tag-fill me-2"></i>Status Olahraga</h6>
+            <h6 class="mb-0 fw-bold text-success"><i class="bi bi-tag-fill me-2"></i>Status Orang</h6>
         </div>
         <div class="card-body p-0">
             ${statusList.length ? `
@@ -3099,7 +3287,7 @@ async function buildOrganisasiTabs(data) {
                     <h6 class="mb-0 fw-bold"><i class="bi bi-image me-2"></i>Logo Organisasi</h6>
                 </div>
                 <div class="card-body text-center">
-                    <img id="organisasiLogoPreview" src="${data?.logo ? '/storage/'+data.logo : '/assets/img/default-org.png'}" class="img-fluid rounded mb-3" style="max-height: 180px; object-fit: contain;">
+                    <img id="organisasiLogoPreview" src="${data?.logo ? '/storage/'+data.logo : '/img/logo-placeholder.svg'}" class="img-fluid rounded mb-3" style="max-height: 180px; object-fit: contain;">
                     ${!hideWriteUI ? `
                     <input type="file" name="logo" id="organisasiLogoInput" class="form-control form-control-sm" accept="image/*" onchange="previewOrganisasiLogo(this)">
                     <small class="text-muted d-block mt-2">Format: JPG, PNG, WEBP (Max 2MB)</small>
@@ -3460,9 +3648,24 @@ async function buildEventReportView(data) {
     const dateEnd = data.tanggal_selesai ? new Date(data.tanggal_selesai).toLocaleDateString('id-ID', dtOptions) : '-';
     
     // Cabors
-    const caborsHtml = (data.cabors || []).length > 0 
+    const caborsHtml = (data.cabors || []).length > 0
         ? data.cabors.map(c => `<span class="badge bg-primary bg-opacity-10 text-primary rounded-pill px-3 py-2 me-2 mb-2 border border-primary"><i class="bi bi-trophy me-1"></i>${c.nama}</span>`).join('')
         : '<span class="text-muted"><i class="bi bi-exclamation-circle me-1"></i>Belum ada cabor yang dipilih</span>';
+
+    // Mode kegiatan dihitung server (App\Support\ModeKegiatan) dan dikirim pada
+    // payload event. Cadangan netral dipakai bila respons lama belum memuatnya,
+    // supaya modal tidak pernah mengklaim kegiatan ini berlomba medali.
+    const mode = data.mode || {
+        mode: 'umum', adalah_pelatihan: false, adalah_kompetisi: false,
+        cabor_berlaku: true, medali_berlaku: false,
+        label_pengelompokan: 'Nomor / Kategori', judul_peserta: 'Peserta Kegiatan'
+    };
+
+    const ctaKeterangan = mode.adalah_pelatihan
+        ? 'Kelola daftar peserta pelatihan beserta subkegiatannya di halaman khusus, termasuk penambahan peserta secara massal.'
+        : (mode.medali_berlaku
+            ? 'Kelola peserta dalam jumlah besar dan hitung klasemen medali otomatis di halaman khusus.'
+            : 'Kelola daftar peserta dan hasil kegiatan di halaman khusus, termasuk penambahan peserta secara massal.');
 
     const html = `
     <!-- HEADER -->
@@ -3539,10 +3742,11 @@ async function buildEventReportView(data) {
         </div>
     </div>
 
+    ${mode.cabor_berlaku ? `
     <!-- CABOR -->
     <div class="card border-0 shadow-sm mb-4">
         <div class="card-header bg-white border-bottom py-3">
-            <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-trophy me-2 text-warning"></i>Cabang Olahraga yang Dipertandingkan</h6>
+            <h6 class="mb-0 fw-bold text-dark"><i class="bi bi-trophy me-2 text-warning"></i>${mode.adalah_pelatihan ? 'Cabang Olahraga Terkait' : 'Cabang Olahraga yang Dipertandingkan'}</h6>
         </div>
         <div class="card-body">
             <div class="d-flex flex-wrap">
@@ -3550,13 +3754,14 @@ async function buildEventReportView(data) {
             </div>
         </div>
     </div>
-    
+    ` : ''}
+
     <!-- CTA KELOLA PESERTA -->
     <div class="card border-0 shadow-sm bg-success bg-gradient text-white">
         <div class="card-body p-4 text-center">
             <i class="bi bi-people-fill fs-1 d-block mb-2 text-white-50"></i>
-            <h4 class="fw-bold mb-2">Manajemen Peserta & Klasemen Medali</h4>
-            <p class="mb-3 text-white-50">Event ini telah dialihkan ke halaman manajemen khusus untuk menangani jumlah peserta yang besar secara real-time dan menghitung statistik medali (klasemen) otomatis.</p>
+            <h4 class="fw-bold mb-2">${mode.judul_peserta}</h4>
+            <p class="mb-3 text-white-50">${ctaKeterangan}</p>
             <a href="/admin/events/${data.id}/peserta" class="btn btn-light btn-lg fw-bold text-success rounded-pill px-5 shadow-sm">
                 <i class="bi bi-box-arrow-up-right me-2"></i>Buka Halaman Peserta
             </a>
@@ -3580,7 +3785,7 @@ async function buildOrganisasiReportView(data) {
     else statusBadge = '<span class="badge bg-secondary px-3 py-2 rounded-pill shadow-sm">Belum Ditentukan</span>';
 
     // Logo
-    const logoSrc = data.logo ? `/storage/${data.logo}` : '/assets/img/default-org.png';
+    const logoSrc = data.logo ? `/storage/${data.logo}` : '/img/logo-placeholder.svg';
     const dtOptions = {day:'numeric', month:'long', year:'numeric'};
     const tglPendirian = data.tgl_sk_pendirian ? new Date(data.tgl_sk_pendirian).toLocaleDateString('id-ID', dtOptions) : '-';
 

@@ -9,7 +9,7 @@
             <div class="d-flex justify-content-between align-items-center">
                 <div class="d-flex align-items-center">
                     <div class="me-3 bg-white p-2 rounded shadow-sm">
-                        <img src="{{ $organisasi->logo ? '/storage/'.$organisasi->logo : '/assets/img/default-org.png' }}" style="width:60px;height:60px;object-fit:contain;">
+                        <img src="{{ $organisasi->logo ? '/storage/'.$organisasi->logo : '/img/logo-placeholder.svg' }}" style="width:60px;height:60px;object-fit:contain;">
                     </div>
                     <div>
                         <span class="badge bg-white text-success fw-bold me-2 px-3 py-2 rounded-pill shadow-sm mb-2">{{ $organisasi->jenis?->nama ?? 'Organisasi' }}</span>

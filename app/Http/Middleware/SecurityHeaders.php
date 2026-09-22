@@ -31,7 +31,11 @@ class SecurityHeaders
         
         // R10: Content-Security-Policy to mitigate XSS
         $csp = "default-src 'self'; " .
-               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://code.jquery.com https://cdn.datatables.net https://unpkg.com https://challenges.cloudflare.com; " .
+               // js.pusher.com menyediakan klien Pusher yang dipakai Laravel Echo
+               // untuk Reverb. Tanpa host ini skripnya diblokir CSP, `Pusher`
+               // tidak pernah terdefinisi, dan `new Echo(...)` gagal sehingga
+               // window.Echo tidak pernah terbentuk.
+               "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://code.jquery.com https://cdn.datatables.net https://unpkg.com https://challenges.cloudflare.com https://js.pusher.com; " .
                "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net https://cdn.datatables.net https://unpkg.com; " .
                "font-src 'self' https://fonts.gstatic.com https://cdn.jsdelivr.net; " .
                // Ubin peta publik. Peta bidang memanggil host telanjang
@@ -40,7 +44,11 @@ class SecurityHeaders
                // TIDAK mencakup host tanpa subdomain — karena itu keduanya ditulis.
                // Halaman prasarana lama masih memakai {s}.tile.openstreetmap.org.
                "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com; " .
-               "connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com; " .
+               // Soket Reverb. Hostnya dibaca dari konfigurasi broadcasting agar
+               // lokal (127.0.0.1) dan VPS memakai nilai masing-masing, bukan
+               // wildcard. Tanpa entri ini koneksi ws/wss diblokir walau skrip
+               // kliennya sudah termuat.
+               "connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com " . $this->asalReverb() . "; " .
                "frame-src 'self' https://challenges.cloudflare.com; " .
                "object-src 'none'; " .
                "base-uri 'self';";
@@ -56,5 +64,29 @@ class SecurityHeaders
         $response->headers->remove('Server');
 
         return $response;
+    }
+
+    /**
+     * Asal soket Reverb untuk connect-src.
+     *
+     * Dibaca dari config (bukan env) supaya tetap benar ketika `config:cache`
+     * aktif di VPS. Skema ws/wss ditulis eksplisit karena CSP memperlakukan
+     * soket sebagai asal tersendiri, bukan turunan dari http/https.
+     */
+    private function asalReverb(): string
+    {
+        $opsi = config('broadcasting.connections.reverb.options', []);
+        $host = $opsi['host'] ?? null;
+
+        if (! $host) {
+            return '';
+        }
+
+        $port = $opsi['port'] ?? null;
+        $aman = ($opsi['scheme'] ?? 'http') === 'https';
+        $otoritas = $host . ($port ? ':' . $port : '');
+
+        return ($aman ? 'wss://' : 'ws://') . $otoritas
+            . ' ' . ($aman ? 'https://' : 'http://') . $otoritas;
     }
 }
