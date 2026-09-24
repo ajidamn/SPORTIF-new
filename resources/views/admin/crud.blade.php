@@ -13,6 +13,11 @@
             <button class="btn-toolbar btn btn-outline-info btn-sm" id="btnExport" style="display:none" onclick="openExportModal()">
                 <i class="bi bi-file-earmark-arrow-down me-1"></i><span class="btn-text">Export</span>
             </button>
+            @if($pageSlug === 'users')
+            <button class="btn-toolbar btn btn-outline-primary btn-sm" onclick="bukaDaftarRole()">
+                <i class="bi bi-shield-check me-1"></i><span class="btn-text">Daftar Role</span>
+            </button>
+            @endif
             @if($pageSlug !== 'log-sistem')
             <button class="btn-toolbar btn-admin-primary" id="btnTambah" onclick="openCreateModal()">
                 <i class="bi bi-plus-lg"></i> <span class="btn-text">Tambah Data</span>
@@ -23,6 +28,17 @@
             </button>
         </div>
     </div>
+
+    @if($pageSlug === 'organisasi' && \App\Support\KewenanganModul::kelolaOrganisasiTertugas(auth()->user()))
+    {{-- Role organisasi mengelola organisasi lewat penugasan eksplisit. --}}
+    @php($jumlahTugas = auth()->user()->organisasiDitugaskan()->count())
+    <div class="alert alert-info small mx-3 mt-3 mb-0">
+        <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+        Anda dapat menambah organisasi baru dalam cakupan akun; organisasi itu otomatis ditugaskan kepada Anda.
+        Mengubah atau menghapus hanya dapat dilakukan pada organisasi yang ditugaskan kepada akun Anda
+        (saat ini {{ $jumlahTugas }} organisasi). Untuk penugasan organisasi lain, hubungi SuperAdmin.
+    </div>
+    @endif
 
     {{-- Filter Bar --}}
     <div class="px-3 pt-3 pb-1" id="filterBar" style="display:none">
@@ -225,7 +241,59 @@
 const pageSlug   = '{{ $pageSlug }}';
 const isReadOnly = {{ ($isReadOnly ?? false) ? 'true' : 'false' }};
 const csrfToken  = document.querySelector('meta[name="csrf-token"]')?.content;
-const userKabKotaId = {{ auth()->user()->kab_kota_id ?? 'null' }};
+@php($cakupanAkun = \App\Support\AccessScope::untuk(auth()->user()))
+// Nilai cakupan dibaca dari AccessScope, bukan langsung dari kolom akun:
+// role berkewenangan lintas domain tidak boleh ikut terkunci oleh nilai sisa
+// pada kolomnya.
+const userKabKotaId = {{ $cakupanAkun->kabKotaId() ?? 'null' }};
+const userJenisId   = {{ $cakupanAkun->jenisId() ?? 'null' }};
+const userCaborId   = {{ $cakupanAkun->caborId() ?? 'null' }};
+
+/**
+ * Nilai yang mengunci sebuah field karena cakupan akun, atau null bila field
+ * itu bebas. Ini kenyamanan tampilan; penolakan sesungguhnya tetap di backend.
+ */
+function kunciCakupan(namaField) {
+    if (['domisili_id', 'lokasi_id', 'kab_kota_id', 'kabkota_id'].includes(namaField)) return userKabKotaId;
+    if (namaField === 'jenis_id') return userJenisId;
+    if (namaField === 'cabor_id') return userCaborId;
+    return null;
+}
+
+/**
+ * Mengunci select cakupan pada formulir modal.
+ *
+ * Select yang dikunci dibuat disabled supaya tidak dapat diganti, lalu
+ * nilainya disertakan lewat input tersembunyi bernama sama: select disabled
+ * tidak ikut terkirim oleh FormData, dan field yang hilang dari payload dulu
+ * membuat validasi gagal dengan pesan yang membingungkan. Backend tetap
+ * menolak nilai di luar cakupan walau kunci ini dilewati.
+ */
+function kunciFieldCakupan(root) {
+    if (!root) return;
+    root.querySelectorAll('select[name]').forEach(sel => {
+        const nilai = kunciCakupan(sel.name);
+        if (nilai === null || nilai === undefined || sel.dataset.terkunci === '1') return;
+
+        const cocok = Array.from(sel.options).find(o => String(o.value) === String(nilai));
+        if (!cocok) return;
+
+        Array.from(sel.options).forEach(o => { if (o !== cocok) o.remove(); });
+        sel.value = String(nilai);
+        sel.disabled = true;
+        sel.dataset.terkunci = '1';
+        sel.title = 'Dikunci sesuai cakupan akun Anda';
+
+        const tersembunyi = document.createElement('input');
+        tersembunyi.type = 'hidden';
+        tersembunyi.name = sel.name;
+        tersembunyi.value = String(nilai);
+        sel.insertAdjacentElement('afterend', tersembunyi);
+
+        // Pilihan turunan (peran, kategori, daftar cabor) mengikuti nilai kunci.
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+}
 let dataTable    = null;
 let editingId    = null;
 let _isViewMode  = false;
@@ -289,11 +357,26 @@ const PAGES = {
             { title:'Standar', data:'standar', defaultContent:'-' },
             { title:'Lokasi', data:'lokasi', defaultContent:'-', render:(v)=>v&&v.name?v.name:'-' },
             { title:'Pengelola', data:'pengelola', defaultContent:'-', render:v=>`<span class="badge bg-${(v&&v.includes('Pemerintah'))?'primary':'warning'} bg-opacity-10 text-${(v&&v.includes('Pemerintah'))?'primary':'warning'}">${v||'-'}</span>` },
-            { title:'Cabor', data:'cabors', defaultContent:'-', render:v=>{if(!v||!v.length) return '-'; return v.slice(0,2).map(c=>`<span class="badge bg-success bg-opacity-10 text-success me-1">${c.nama}</span>`).join('')+(v.length>2?`+${v.length-2}`:'');} },
-            { title:'Aksi', data:null, orderable:false, render:(d,t,r)=>actionBtns(r.id, r.deleted_at) }
+            { title:'Cabor', data:'cabors', defaultContent:'-', render:v=>{if(!v||!v.length) return '-'; return v.slice(0,2).map(c=>`<span class="badge bg-success bg-opacity-10 text-success me-1">${escHtml(c.nama)}</span>`).join('')+(v.length>2?`+${v.length-2}`:'');} },
+            // Baris katalog di luar cakupan tulis akun hanya menawarkan
+            // informasi umum; edit/hapus hanya pada baris `dapat_dikelola`.
+            { title:'Aksi', data:null, orderable:false, render:(d,t,r)=> r.dapat_dikelola
+                ? actionBtns(r.id, null, true)
+                : `<div class="d-flex gap-1 align-items-center">
+                     <button class="btn-action info" onclick="bukaDetailKatalogPrasarana(${r.id})" title="Lihat informasi umum"><i class="bi bi-eye-fill"></i></button>
+                     <span class="badge bg-light text-muted border" title="Katalog baca saja — di luar cakupan kelola akun Anda">Katalog</span>
+                   </div>` }
         ],
+        // Daftar memakai katalog lintas cakupan dengan kolom eksplisit;
+        // detail/ubah/hapus tetap memakai endpoint ter-scope `api`.
+        listApi: '/api/v1/prasarana/katalog',
+        // Penyaring katalog adalah penelusuran, bukan cakupan data: tidak
+        // dikunci akun dan Reset kembali ke seluruh katalog. Hak tulis tidak
+        // ikut melebar — ditentukan server per baris.
+        filterKatalog: true,
         tabs: ['Info Dasar','Cabor','Fasilitas','Foto','Peta'],
         filters: [
+            {name:'kelolaan',label:'Hak Kelola',type:'select',options:[{v:'1',l:'Yang dapat saya kelola'}]},
             {name:'jenis_id',label:'Domain',type:'select',cache:'_jenisCache',optionKey:'id',optionLabel:'nama',onchange:'adminFilterJenisChanged'},
             {name:'cabor_id',label:'Cabor',type:'select',cache:'_caborCache',optionKey:'id',optionLabel:'nama'},
             {name:'kategori',label:'Kategori',type:'select',options:[{v:'Stadion (Sepak bola, atletik)',l:'Stadion'},{v:'Indoor Arena / GOR (Multi-Sport seperti basket, voli, bulu tangkis)',l:'Indoor Arena/GOR'},{v:'Aquatic Center (Kolam renang, loncat indah)',l:'Aquatic Center'},{v:'Velodrome (Balap sepeda)',l:'Velodrome'},{v:'Sirkuit / Lintasan (Motor/mobil)',l:'Sirkuit'},{v:'Lapangan Terbuka / Outdoor Court',l:'Lapangan Terbuka'},{v:'Training Camp / Pusat Pelatihan',l:'Training Camp'},{v:'Gelanggang Pemuda / Youth Center',l:'Gelanggang Pemuda'},{v:'Creative Hub / Coworking Space Pemuda',l:'Creative Hub'},{v:'Bumi Perkemahan (Buper)',l:'Buper'},{v:'Pusat Pendidikan dan Pelatihan (Pusdiklat)',l:'Pusdiklat'}]},
@@ -377,11 +460,15 @@ const PAGES = {
                 if(v==='rejected') return `<span class="badge bg-danger">Ditolak</span>`;
                 return `<span class="badge bg-success">Disetujui</span>`;
             }},
-            { title:'Cabor', data:'cabors', defaultContent:'-', render:v=>{if(!v||!v.length) return '-'; return v.slice(0,2).map(c=>`<span class="badge bg-success bg-opacity-10 text-success me-1">${c.nama}</span>`).join('')+(v.length>2?`+${v.length-2}`:'');} },
-            { title:'Aksi', data:null, orderable:false, render:(d,t,r)=>actionBtns(r.id, r.deleted_at) }
+            { title:'Cabor', data:'cabors', defaultContent:'-', render:v=>{if(!v||!v.length) return '-'; return v.slice(0,2).map(c=>`<span class="badge bg-success bg-opacity-10 text-success me-1">${escHtml(c.nama)}</span>`).join('')+(v.length>2?`+${v.length-2}`:'');} },
+            // Melihat tidak berarti mengelola: baris tanpa `dapat_dikelola`
+            // hanya menampilkan tombol lihat (server tetap menolak tulis).
+            { title:'Aksi', data:null, orderable:false, render:(d,t,r)=>actionBtns(r.id, r.deleted_at, r.dapat_dikelola !== false)
+                + (r.dapat_dikelola === false ? '<span class="badge bg-light text-muted border ms-1" title="Anda dapat melihat event ini, tetapi tidak berwenang mengelolanya">Baca saja</span>' : '') }
         ],
         tabs: ['Info Event','Cabor Event'],
         filters: [
+            {name:'kelolaan',label:'Hak Kelola',type:'select',options:[{v:'1',l:'Yang dapat saya kelola'}]},
             {name:'jenis_id',label:'Domain',type:'select',cache:'_jenisCache',optionKey:'id',optionLabel:'nama',onchange:'adminFilterJenisChanged'},
             {name:'cabor_id',label:'Cabor',type:'select',cache:'_caborCache',optionKey:'id',optionLabel:'nama',disabled:true},
             {name:'jenis_event',label:'Jenis Event',type:'select',options:[{v:'perlombaan',l:'Perlombaan'},{v:'single event',l:'Single Event'},{v:'multi event',l:'Multi Event'},{v:'pelatihan',l:'Pelatihan'}]},
@@ -407,14 +494,16 @@ const PAGES = {
             { title:'#', data:null, orderable:false, render:(d,t,r,m)=>m.row+m.settings._iDisplayStart+1, width:'40px' },
             { title:'Nama', data:'nama', defaultContent:'-' },
             { title:'Jenis', data:'jenis', defaultContent:'-', render:(v)=>v&&v.nama?v.nama:'-' },
+            { title:'Cabor', data:'cabor', defaultContent:'-', render:(v)=>v&&v.nama?escHtml(v.nama):'—' },
             { title:'Kab/Kota', data:'kab_kota', defaultContent:'-', render:(v)=>v&&v.name?v.name:'-' },
             { title:'Status', data:'status', defaultContent:'-', render:v=>`<span class="badge-status ${v==='Aktif'?'badge-active':'badge-inactive'}">${v||'-'}</span>` },
-            { title:'Aksi', data:null, orderable:false, render:(d,t,r)=>actionBtns(r.id, r.deleted_at) }
+            { title:'Aksi', data:null, orderable:false, render:(d,t,r)=>actionBtns(r.id, r.deleted_at, r.boleh_kelola !== false) }
         ],
         multiTab: true,
         tabs: ['Info Dasar', 'Info Tambahan', 'Lokasi Peta'],
         filters: [
-            {name:'jenis_id',label:'Jenis Domain',type:'select',cache:'_jenisCache',optionKey:'id',optionLabel:'nama'},
+            {name:'jenis_id',label:'Jenis Domain',type:'select',cache:'_jenisCache',optionKey:'id',optionLabel:'nama',onchange:'adminFilterJenisChanged'},
+            {name:'cabor_id',label:'Cabor',type:'select',cache:'_caborCache',optionKey:'id',optionLabel:'nama'},
             {name:'kab_kota_id',label:'Kab/Kota',type:'select',cache:'_kabKotaCache',optionKey:'id',optionLabel:'name'},
             {name:'status',label:'Status',type:'select',options:[{v:'Aktif',l:'Aktif'},{v:'Non-Aktif',l:'Non-Aktif'}]},
         ],
@@ -606,44 +695,15 @@ const PAGES = {
             {label:'Kab/Kota', cache:'_kabKotaCache', nameField:'name'},
         ],
         filters: [
-            {name:'role', label:'Role User', type:'select', options:[
-                {v:'SuperAdmin',l:'SuperAdmin'},
-                {v:'Admin Dispora Provinsi',l:'Admin Dispora Provinsi'},
-                {v:'Admin Bidang Provinsi',l:'Admin Bidang Provinsi'},
-                {v:'Admin Koni Provinsi',l:'Admin Koni Provinsi'},
-                {v:'Admin Kormi Provinsi',l:'Admin Kormi Provinsi'},
-                {v:'Admin NPCI Provinsi',l:'Admin NPCI Provinsi'},
-                {v:'Admin Inorga Provinsi',l:'Admin Inorga Provinsi'},
-                {v:'Admin Pengprov',l:'Admin Pengprov'},
-                {v:'Admin Kwarda',l:'Admin Kwarda'},
-                {v:'Kepala Dinas Provinsi',l:'Kepala Dinas Provinsi'},
-                {v:'Kepala Bidang Olahraga Prestasi',l:'Kepala Bidang OR Prestasi'},
-                {v:'Kepala Bidang Olahraga Masyarakat',l:'Kepala Bidang OR Masyarakat'},
-                {v:'Kepala Bidang Kepemudaan',l:'Kepala Bidang Kepemudaan'},
-                {v:'Kepala Bidang Kepramukaan',l:'Kepala Bidang Kepramukaan'},
-                {v:'Ketua Koni Provinsi',l:'Ketua KONI Provinsi'},
-                {v:'Ketua Kormi Provinsi',l:'Ketua KORMI Provinsi'},
-                {v:'Ketua Kwarda Provinsi',l:'Ketua Kwarda Provinsi'},
-                {v:'Ketua NPCI Provinsi',l:'Ketua NPCI Provinsi'},
-                {v:'Ketua Pengprov Cabor',l:'Ketua Pengprov Cabor'},
-                {v:'Ketua Inorga Provinsi',l:'Ketua Inorga Provinsi'},
-                {v:'Admin Dispora Kab/Kota',l:'Admin Dispora Kab/Kota'},
-                {v:'Admin Koni Kab/Kota',l:'Admin Koni Kab/Kota'},
-                {v:'Admin Inorga Kab/Kota',l:'Admin Inorga Kab/Kota'},
-                {v:'Admin Kwarcab',l:'Admin Kwarcab'},
-                {v:'Admin OKP',l:'Admin OKP'},
-                {v:'Kepala Dinas Kab/Kota',l:'Kepala Dinas Kab/Kota'},
-                {v:'Ketua Koni Kab/Kota',l:'Ketua KONI Kab/Kota'},
-                {v:'Ketua Kormi Kab/Kota',l:'Ketua KORMI Kab/Kota'},
-                {v:'Ketua NPCI Kab/Kota',l:'Ketua NPCI Kab/Kota'},
-                {v:'Ketua Kwarcab Kab/Kota',l:'Ketua Kwarcab Kab/Kota'},
-                {v:'Ketua Pengcab Cabor',l:'Ketua Pengcab Cabor'},
-                {v:'Ketua Inorga Kab/Kota',l:'Ketua Inorga Kab/Kota'},
-            ]},
+            // Pilihan role dibaca dari tabel `roles` lewat /api/v1/roles.
+            // Daftar tetap di Blade pernah menyimpang dari basis data dan
+            // membuat sebagian role tidak pernah dapat dipilih.
+            {name:'role', label:'Role User', type:'select', cache:'_rolesCache', optionKey:'name', optionLabel:'name'},
             {name:'jenis_id', label:'Domain Sistem', type:'select', cache:'_jenisCache', optionKey:'id', optionLabel:'nama'},
             {name:'cabor_id', label:'Cabor / Inorga', type:'select', cache:'_caborCache', optionKey:'id', optionLabel:'nama'},
             {name:'kab_kota_id', label:'Kab/Kota', type:'select', cache:'_kabKotaCache', optionKey:'id', optionLabel:'name'},
             {name:'status', label:'Status', type:'select', options:[{v:1,l:'Aktif'},{v:0,l:'Non-Aktif'}]},
+            {name:'cakupan', label:'Kelengkapan Cakupan', type:'select', options:[{v:'belum_lengkap',l:'Belum lengkap'}]},
         ],
         columns:[
             {title:'#',data:null,orderable:false,render:(d,t,r,m)=>m.row+m.settings._iDisplayStart+1,width:'40px'},
@@ -652,9 +712,24 @@ const PAGES = {
             {title:'Role',data:'roles',render:v=>v&&v.length?`<span class="badge bg-primary bg-opacity-10 text-primary">${v[0].name}</span>`:'-'},
             {title:'Cakupan',data:null,render:r=>{
                 let info = [];
+                // "Semua Bidang" berasal dari kebijakan role, bukan dari kolom
+                // domain akun (yang memang dikosongkan untuk role ini).
+                const kebutuhan = (_rolesCache||[]).find(x => x.name === r.roles?.[0]?.name)?.cakupan;
+                if (kebutuhan && kebutuhan.jenis === 'semua' && r.roles?.[0]?.name !== 'SuperAdmin') {
+                    info.push(`<span class="badge bg-info bg-opacity-10 text-info border">Semua Bidang</span>`);
+                }
                 if(r.jenis) info.push(`<span class="badge bg-light text-dark border">${r.jenis.nama}</span>`);
                 if(r.cabor) info.push(`<span class="badge bg-light text-dark border">${r.cabor.nama}</span>`);
                 if(r.kabKota) info.push(`<span class="badge bg-light text-dark border">${r.kabKota.name}</span>`);
+
+                // Akun lama yang dimensi wajibnya belum terisi ditandai di sini.
+                // Ia tidak diubah otomatis dan tidak memperoleh akses lintas
+                // domain — hanya perlu dilengkapi SuperAdmin.
+                if (r.cakupan_lengkap === false) {
+                    const alasan = (r.cakupan_kekurangan || []).join(' ');
+                    info.push(`<span class="badge bg-warning text-dark" title="${escAttr(alasan)}"><i class="bi bi-exclamation-triangle me-1"></i>Perlu dilengkapi</span>`);
+                }
+
                 return info.length ? info.join(' ') : '<span class="text-muted small">Provinsi (Semua)</span>';
             }},
             {title:'Status',data:'is_active',render:v=>`<span class="badge-status ${v?'badge-active':'badge-inactive'}">${v?'Aktif':'Non-Aktif'}</span>`},
@@ -739,6 +814,9 @@ const PAGES = {
 
 // ═══ CACHE & STATE ════════════════════════════════════════
 var _jenisCache=null, _peranCache=null, _caborCache=null, _kabKotaCache=null, _skalaCache=null, _eventsCache=null;
+// Daftar role beserta kebutuhan cakupannya (wajib/opsional/tidak dipakai),
+// sumbernya tabel `roles` pada basis data.
+var _rolesCache=[];
 let leafletMap=null, leafletMarker=null;
 
 // ═══ TOAST ════════════════════════════════════════════════
@@ -755,7 +833,9 @@ function toast(icon, msg) {
 }
 
 // ═══ ACTION BUTTONS ═══════════════════════════════════════
-function actionBtns(id, deletedAt = null) {
+// `bolehKelola` false: hanya tombol lihat. Server tetap menolak tindakan
+// yang tidak berhak walau tombolnya dipaksa muncul.
+function actionBtns(id, deletedAt = null, bolehKelola = true) {
     if (deletedAt) {
         return `<div class="d-flex align-items-center gap-2">
             <span class="badge bg-danger" style="font-size:0.7rem; padding:4px 6px;">Terhapus</span>
@@ -763,14 +843,23 @@ function actionBtns(id, deletedAt = null) {
             <button class="btn-action success" onclick="restoreData(${id})" title="Kembalikan Data"><i class="bi bi-arrow-counterclockwise"></i></button>
         </div>`;
     }
-    if (PAGES[pageSlug]?.readOnly || isReadOnly) {
+    if (PAGES[pageSlug]?.readOnly || isReadOnly || !bolehKelola) {
         return `<div class="d-flex gap-1">
             <button class="btn-action info" onclick="viewRow(${id})" title="Lihat Detail"><i class="bi bi-eye-fill"></i></button>
         </div>`;
     }
+    // Halaman User & Role menambahkan dua tindakan dukungan akun. Tombolnya
+    // hanya jalan pintas: kewenangannya tetap diperiksa server (role SuperAdmin
+    // pada route dan di dalam controller, ditambah autentikasi ulang).
+    const tindakanAkun = pageSlug === 'users'
+        ? `<button class="btn-action warning" onclick="resetMfaAkun(${id})" title="Reset MFA"><i class="bi bi-shield-lock"></i></button>
+           <button class="btn-action warning" onclick="resetPasswordAkun(${id})" title="Reset Password"><i class="bi bi-key"></i></button>`
+        : '';
+
     return `<div class="d-flex gap-1">
         <button class="btn-action info" onclick="viewRow(${id})" title="Lihat Detail"><i class="bi bi-eye-fill"></i></button>
         <button class="btn-action" onclick="editRow(${id})" title="Edit"><i class="bi bi-pencil-fill"></i></button>
+        ${tindakanAkun}
         <button class="btn-action danger" onclick="deleteRow(${id})" title="Hapus"><i class="bi bi-trash-fill"></i></button>
     </div>`;
 }
@@ -852,10 +941,19 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (el && el.value) params.set(f.name, el.value);
                 });
             }
-            fetch(`${cfg.api}?${params}`, {
+            fetch(`${cfg.listApi || cfg.api}?${params}`, {
                 headers: {'Accept':'application/json','X-CSRF-TOKEN':csrfToken}
             })
-            .then(r => r.json())
+            .then(async r => {
+                // Penyaring tidak valid ditolak server (422) — tampilkan kosong
+                // beserta pesannya, jangan pernah menganggapnya "semua data".
+                const json = await r.json().catch(() => ({}));
+                if (!r.ok) {
+                    toast('error', json.message || 'Data gagal dimuat');
+                    return { data: [], total: 0 };
+                }
+                return json;
+            })
             .then(json => {
                 callback({
                     draw: dtParams.draw,
@@ -900,27 +998,56 @@ async function loadCaches() {
         fetcher('/api/v1/public/kab-kota?all'),
         fetcher('/api/v1/skala?all'),
     ];
-    // Only fetch events list on the events page (saves a heavy API call on other pages)
-    if (pageSlug === 'events') {
-        promises.push(fetcher('/api/v1/events'));
+    // Halaman User & Role membutuhkan daftar role beserta metadata cakupannya.
+    const rolesPromise = (pageSlug === 'users' || pageSlug === 'operators')
+        ? fetcher('/api/v1/roles')
+        : Promise.resolve([]);
+
+    // Dropdown Riwayat Event pada Data Orang hanya menawarkan event yang BOLEH
+    // DIKELOLA akun (bukan seluruh event yang dapat dilihat). Backend tetap
+    // menolak event lain walau pilihan ini dimanipulasi.
+    if (pageSlug === 'orang') {
+        promises.push(fetcher('/api/v1/events/dapat-dikelola'));
     } else if (pageSlug === 'sarana') {
         promises.push(fetcher('/api/v1/prasarana?all'));
     }
     const results = await Promise.all(promises);
     [_jenisCache, _peranCache, _caborCache, _kabKotaCache, _skalaCache] = results;
-    if (pageSlug === 'events' && results[5]) {
+    _rolesCache = await rolesPromise;
+    if (pageSlug === 'orang' && Array.isArray(results[5])) {
         _eventsCache = results[5];
     } else if (pageSlug === 'sarana' && results[5]) {
         _prasaranaCache = results[5];
     }
 }
 
+/**
+ * Kunci cakupan untuk PENYARING halaman ini. Halaman katalog (penelusuran
+ * informasi umum lintas cakupan) tidak mengunci penyaringnya; halaman data
+ * operasional mengunci dimensi cakupan akun.
+ */
+function kunciFilter(namaField) {
+    if (PAGES[pageSlug]?.filterKatalog) return null;
+    return kunciCakupan(namaField);
+}
+
+/**
+ * Reset hanya menghapus penyaring TAMBAHAN pengguna. Cakupan akun tidak
+ * pernah berasal dari penyaring ini — server menerapkannya pada setiap
+ * permintaan — sehingga dimensi yang terkunci tetap ditampilkan sesuai akun.
+ */
 function resetFilters() {
     const cfg = PAGES[pageSlug];
     if (cfg.filters) {
         cfg.filters.forEach(f => {
             const el = document.getElementById(`filter_${f.name}`);
             if (el) {
+                // Field yang terkunci cakupan akun tidak ikut dikosongkan:
+                // mengosongkannya hanya membuat penyaring berbohong, sebab
+                // backend tetap menyaring pada nilai yang sama.
+                const nilaiKunci = kunciFilter(f.name);
+                if (nilaiKunci !== null && nilaiKunci !== undefined) return;
+
                 el.value = '';
                 if (f.disabled) {
                     el.disabled = true;
@@ -930,6 +1057,17 @@ function resetFilters() {
         });
     }
     if (document.getElementById('filter_search')) document.getElementById('filter_search').value = '';
+
+    // Pilihan turunan (peran, cabor) dibangun ulang dari domain yang berlaku
+    // setelah reset — domain akun bila terkunci — lalu kunci cabor dipasang
+    // kembali. Tanpa ini daftar cabor tertinggal dari pilihan domain lama.
+    const jenisFilter = document.getElementById('filter_jenis_id');
+    const cfgJenis = (cfg.filters || []).find(f => f.name === 'jenis_id');
+    if (jenisFilter && cfgJenis?.onchange && typeof window[cfgJenis.onchange] === 'function') {
+        window[cfgJenis.onchange](jenisFilter);
+    } else {
+        kunciFilterCabor();
+    }
     applyAdminFilter();
 }
 
@@ -970,11 +1108,13 @@ function adminFilterJenisChanged(sel) {
                 caborEl.innerHTML = '<option value="">Semua</option>' + 
                     (_caborCache||[]).filter(c=>c.tipe===tipe).map(c=>`<option value="${c.id}">${c.nama}</option>`).join('');
             } else {
-                caborEl.innerHTML = '<option value="">Semua</option>' + 
+                caborEl.innerHTML = '<option value="">Semua</option>' +
                     (_caborCache||[]).map(c=>`<option value="${c.id}">${c.nama}</option>`).join('');
             }
         }
     }
+
+    kunciFilterCabor();
 }
 
 // ═══ FILTER BAR ═══════════════════════════════════════════
@@ -986,8 +1126,8 @@ function buildFilterBar(filters) {
         let input = '';
         if (f.type === 'select') {
             let opts = `<option value="">Semua</option>`;
-            let isKabKotaField = (f.name === 'domisili_id' || f.name === 'lokasi_id' || f.name === 'kab_kota_id');
-            let isLocked = isKabKotaField && userKabKotaId;
+            const nilaiKunci = kunciFilter(f.name);
+            const isLocked = nilaiKunci !== null && nilaiKunci !== undefined;
 
             if (f.options) {
                 f.options.forEach(o => opts += `<option value="${o.v || o.id || ''}">${o.l || o.nama || o.name || ''}</option>`);
@@ -995,12 +1135,18 @@ function buildFilterBar(filters) {
                 const cacheData = window[f.cache] || eval(f.cache) || [];
                 cacheData.forEach(o => {
                     let val = o[f.optionKey];
-                    if (isLocked && val != userKabKotaId) return;
+                    if (isLocked && val != nilaiKunci) return;
                     opts += `<option value="${val}" ${isLocked ? 'selected' : ''}>${o[f.optionLabel]}</option>`;
                 });
             }
 
             if (isLocked) {
+                opts = opts.replace('<option value="">Semua</option>', '');
+            }
+
+            if (isLocked) {
+                // Pilihan "Semua" dihapus supaya penyaring tidak menjanjikan
+                // cakupan yang memang tidak dimiliki akun ini.
                 opts = opts.replace('<option value="">Semua</option>', '');
             }
 
@@ -1027,6 +1173,27 @@ function buildFilterBar(filters) {
     </div>`;
 
     container.innerHTML = html;
+
+    // Domain yang terkunci tetap harus mempersempit pilihan turunannya
+    // (peran dan cabor milik domain itu saja), sama seperti bila dipilih.
+    const jenisFilter = document.getElementById('filter_jenis_id');
+    if (jenisFilter && kunciFilter('jenis_id') !== null && typeof window[filters.find(f => f.name === 'jenis_id')?.onchange] === 'function') {
+        window[filters.find(f => f.name === 'jenis_id').onchange](jenisFilter);
+    }
+    kunciFilterCabor();
+}
+
+/**
+ * Filter cabor untuk akun bercabor: hanya cabor akun, tidak dapat diganti.
+ * Dipanggil ulang setiap kali daftar cabor dibangun ulang oleh penyaring
+ * domain, supaya kuncinya tidak lepas. Halaman katalog tidak dikunci.
+ */
+function kunciFilterCabor() {
+    const caborEl = document.getElementById('filter_cabor_id');
+    if (!caborEl || kunciFilter('cabor_id') === null) return;
+    const cabor = (_caborCache || []).find(c => c.id == userCaborId);
+    caborEl.innerHTML = cabor ? `<option value="${cabor.id}" selected>${escHtml(cabor.nama)}</option>` : '';
+    caborEl.disabled = true;
 }
 
 let _filterTimer = null;
@@ -1068,8 +1235,14 @@ async function editRow(id) {
     document.getElementById('formModalDialog').style.maxWidth = cfg.modalSize || '700px';
 
     try {
-        const resp = await fetch(`${cfg.api}/${id}`);
+        const resp = await fetch(`${cfg.api}/${id}`, {headers:{'Accept':'application/json'}});
+        if (!resp.ok) throw new Error('gagal');
         const data = await resp.json();
+        // Event yang hanya boleh dilihat dibuka dalam mode lihat, bukan
+        // formulir. Server tetap menolak penyimpanan dari akun ini.
+        if (pageSlug === 'events' && data.dapat_dikelola === false) {
+            return viewRow(id);
+        }
         if (cfg.multiTab) {
             await buildTabModal(data);
         } else {
@@ -1112,16 +1285,16 @@ async function buildFormFields(data) {
 
         if (f.type === 'select') {
             let opts = '<option value="">— Pilih —</option>';
-            let isKabKotaField = (f.name === 'domisili_id' || f.name === 'lokasi_id' || f.name === 'kab_kota_id');
-            let isLocked = isKabKotaField && userKabKotaId;
+            const nilaiKunci = kunciCakupan(f.name);
+            const isLocked = nilaiKunci !== null && nilaiKunci !== undefined;
 
             const list = f.options || (f.optionsUrl ? await fetch(f.optionsUrl).then(r=>r.json()).then(j=>j.data||j).catch(()=>[]) : []);
             list.forEach(o => {
                 const v = f.options ? o.v : o[f.optionKey];
                 const l = f.options ? o.l : o[f.optionLabel];
-                if (isLocked && v != userKabKotaId) return;
-                
-                let isSelected = String(val)===String(v) || (isLocked && v == userKabKotaId);
+                if (isLocked && v != nilaiKunci) return;
+
+                let isSelected = String(val)===String(v) || (isLocked && v == nilaiKunci);
                 opts += `<option value="${v}" ${isSelected?'selected':''}>${l}</option>`;
             });
 
@@ -1129,7 +1302,10 @@ async function buildFormFields(data) {
                 opts = opts.replace('<option value="">— Pilih —</option>', '');
             }
 
-            input = `<select class="form-select" name="${f.name}" id="f_${f.name}" ${f.required?'required':''} ${(f.disabled || isLocked)?'disabled':''}>${opts}</select>`;
+            // Select yang terkunci cakupan tetap membawa nilainya lewat input
+            // tersembunyi; select disabled tidak ikut terkirim.
+            input = `<select class="form-select" name="${f.name}" id="f_${f.name}" ${f.required?'required':''} ${(f.disabled || isLocked)?'disabled':''}>${opts}</select>`
+                + (isLocked ? `<input type="hidden" name="${f.name}" value="${escAttr(nilaiKunci)}">` : '');
         } else if (f.type==='textarea') {
             input = `<textarea class="form-control" name="${f.name}" id="f_${f.name}" rows="${f.rows||3}" ${f.required?'required':''}>${val}</textarea>`;
         } else {
@@ -1165,6 +1341,11 @@ async function buildTabModal(data) {
     if (pageSlug==='users')      await buildUserTabs(data);
     if (pageSlug==='sarana')     await buildSaranaTabs(data);
     if (pageSlug==='operators')  await buildOperatorTabs(data);
+
+    // Domain, wilayah, dan cabor yang terkunci cakupan akun tidak dapat
+    // diganti di modal mana pun. Mode lihat tidak perlu: seluruh field sudah
+    // dinonaktifkan di sana.
+    if (!_isViewMode) kunciFieldCakupan(body);
 }
 
 function switchTab(idx) {
@@ -1284,13 +1465,17 @@ async function buildOrangTabs(data) {
         riwayat = await r.json();
     } catch(e) {}
 
+    // Riwayat Event mengikuti kebijakan event yang sama dengan modul Event:
+    // menambah/menghapus butuh hak kelola event-nya (bukan sekadar hak atas
+    // profil orang). Baris lain tampil dengan penanda baca saja.
+    const adaEventKelolaan = (_eventsCache || []).length > 0;
     t2.innerHTML = `
     <div class="d-flex justify-content-between align-items-center mb-3">
         <span class="text-muted small">Riwayat keikutsertaan & prestasi di event.</span>
-        ${hideWriteUI ? '' : `
+        ${hideWriteUI ? '' : (adaEventKelolaan ? `
         <button type="button" class="btn btn-sm btn-outline-success" onclick="showRiwayatForm(${data.id})">
             <i class="bi bi-plus-lg me-1"></i>Tambah Riwayat
-        </button>`}
+        </button>` : `<span class="small text-muted" title="Riwayat hanya dapat ditambahkan pada event yang Anda kelola">Tidak ada event yang dapat Anda kelola</span>`)}
     </div>
     <div id="riwayatContainer">
         ${riwayat.length===0 ? '<p class="text-center text-muted py-3">Belum ada riwayat event.</p>'
@@ -1298,12 +1483,13 @@ async function buildOrangTabs(data) {
         <div class="riwayat-row mb-2">
             <div class="d-flex justify-content-between">
                 <div>
-                    <strong>${r.event?.nama||'-'}</strong>
+                    <strong>${escHtml(r.event?.nama||'-')}</strong>
                     <span class="badge ms-2 ${r.medali==='emas'?'medali-emas':r.medali==='perak'?'medali-perak':r.medali==='perunggu'?'medali-perunggu':'bg-secondary'}">${r.medali||'-'}</span>
+                    ${r.dapat_dikelola ? '' : '<span class="badge bg-light text-muted border ms-1" title="Riwayat ini tercatat pada event yang tidak Anda kelola">Baca saja</span>'}
                 </div>
-                ${hideWriteUI ? '' : `<button type="button" class="btn-action danger" onclick="deleteRiwayat(${r.id},${data.id})" title="Hapus"><i class="bi bi-trash"></i></button>`}
+                ${(hideWriteUI || !r.dapat_dikelola) ? '' : `<button type="button" class="btn-action danger" onclick="deleteRiwayat(${r.id},${data.id})" title="Hapus"><i class="bi bi-trash"></i></button>`}
             </div>
-            <small class="text-muted">${r.cabor?.nama||''} · ${r.kategori||''} · ${r.prestasi||''} · ${r.tanggal||''}</small>
+            <small class="text-muted">${escHtml(r.cabor?.nama||'')} · ${escHtml(r.kategori||'')} · ${escHtml(r.prestasi||'')} · ${r.tanggal||''}</small>
         </div>`).join('')}
     </div>
 
@@ -1330,9 +1516,25 @@ async function buildOrangTabs(data) {
 }
 
 function buildStatusRow(data, idx) {
-    const jenisOpts = _jenisCache.map(j=>`<option value="${j.id}" ${data?.jenis_id==j.id?'selected':''}>${j.nama}</option>`).join('');
-    const peranOpts = (_peranCache||[]).filter(p=>!data||p.jenis_id==data.jenis_id).map(p=>`<option value="${p.id}" ${data?.peran_id==p.id?'selected':''}>${p.nama}</option>`).join('');
-    const caborOpts = (_caborCache||[]).map(c=>`<option value="${c.id}" ${data?.cabor_id==c.id?'selected':''}>${c.nama}</option>`).join('');
+    // Baris status tunduk pada cakupan akun: akun berdomain hanya menawarkan
+    // domainnya, akun bercabor hanya cabornya. Backend tetap menolak nilai di
+    // luar cakupan walau baris ini dimanipulasi dari peramban.
+    const jenisTersedia = (_jenisCache||[]).filter(j => userJenisId === null || j.id == userJenisId);
+
+    // Domain baris ini: nilai tersimpan, atau domain akun bila akun terkunci
+    // pada satu domain. Peran dan cabor yang ditawarkan mengikuti domain itu,
+    // supaya baris baru tidak menawarkan peran dari domain lain.
+    const jenisBaris = data?.jenis_id ?? userJenisId;
+    const tipeCabor = jenisBaris==1?'olahraga_prestasi':jenisBaris==2?'olahraga_masyarakat':null;
+    const caborTersedia = (_caborCache||[])
+        .filter(c => userCaborId === null || c.id == userCaborId)
+        .filter(c => !tipeCabor || c.tipe === tipeCabor);
+
+    const jenisOpts = jenisTersedia.map(j=>`<option value="${j.id}" ${(data?.jenis_id==j.id)||(userJenisId!==null)?'selected':''}>${j.nama}</option>`).join('');
+    const peranOpts = (_peranCache||[]).filter(p=>jenisBaris==null||p.jenis_id==jenisBaris).map(p=>`<option value="${p.id}" ${data?.peran_id==p.id?'selected':''}>${p.nama}</option>`).join('');
+    const caborOpts = caborTersedia.map(c=>`<option value="${c.id}" ${(data?.cabor_id==c.id)||(userCaborId!==null)?'selected':''}>${c.nama}</option>`).join('');
+    const jenisTerkunci = userJenisId !== null;
+    const caborTerkunci = userCaborId !== null;
     const skalaOpts = [
         {id:1,nama:'Daerah'},{id:2,nama:'Provinsi'},{id:3,nama:'Nasional'},{id:4,nama:'Internasional'}
     ].map(s=>`<option value="${s.id}" ${data?.skala_id==s.id?'selected':''}>${s.nama}</option>`).join('');
@@ -1344,8 +1546,8 @@ function buildStatusRow(data, idx) {
         <div class="row g-2">
             <div class="col-md-4">
                 <label class="form-label form-label-sm">Jenis <span class="text-danger">*</span></label>
-                <select class="form-select form-select-sm" name="s_jenis_${idx}" onchange="filterPeranCabor(this,${idx})" required>
-                    <option value="">— Pilih —</option>${jenisOpts}
+                <select class="form-select form-select-sm" name="s_jenis_${idx}" onchange="filterPeranCabor(this,${idx})" required ${jenisTerkunci?'disabled title="Dikunci sesuai cakupan akun Anda"':''}>
+                    ${jenisTerkunci?'':'<option value="">— Pilih —</option>'}${jenisOpts}
                 </select>
             </div>
             <div class="col-md-4">
@@ -1356,8 +1558,8 @@ function buildStatusRow(data, idx) {
             </div>
             <div class="col-md-4">
                 <label class="form-label form-label-sm">Cabor</label>
-                <select class="form-select form-select-sm" name="s_cabor_${idx}" id="caborSel_${idx}">
-                    <option value="">— Opsional —</option>${caborOpts}
+                <select class="form-select form-select-sm" name="s_cabor_${idx}" id="caborSel_${idx}" ${caborTerkunci?'disabled title="Dikunci sesuai cakupan akun Anda"':''}>
+                    ${caborTerkunci?'':'<option value="">— Opsional —</option>'}${caborOpts}
                 </select>
             </div>
             <div class="col-md-4">
@@ -1391,17 +1593,22 @@ function filterPeranCabor(jenisSelect, idx) {
     const caborEl = document.getElementById(`caborSel_${idx}`);
     const filtered = (_peranCache||[]).filter(p=>p.jenis_id===jenisId);
     peranEl.innerHTML = '<option value="">— Pilih —</option>'+filtered.map(p=>`<option value="${p.id}">${p.nama}</option>`).join('');
-    // Filter cabor based on jenis
+    // Filter cabor menurut domain, lalu dipersempit lagi oleh cakupan akun.
     const tipe = jenisId===1?'olahraga_prestasi':jenisId===2?'olahraga_masyarakat':null;
-    const filteredCabor = tipe ? (_caborCache||[]).filter(c=>c.tipe===tipe) : (_caborCache||[]);
-    caborEl.innerHTML = '<option value="">— Opsional —</option>'+filteredCabor.map(c=>`<option value="${c.id}">${c.nama}</option>`).join('');
+    let filteredCabor = tipe ? (_caborCache||[]).filter(c=>c.tipe===tipe) : (_caborCache||[]);
+    if (userCaborId !== null) filteredCabor = filteredCabor.filter(c=>c.id == userCaborId);
+    const kosong = userCaborId !== null ? '' : '<option value="">— Opsional —</option>';
+    // Domain tanpa cabang olahraga tidak menawarkan cabor sama sekali.
+    if (!tipe && jenisId) filteredCabor = [];
+    caborEl.innerHTML = kosong+filteredCabor.map(c=>`<option value="${c.id}" ${userCaborId!==null?'selected':''}>${c.nama}</option>`).join('');
 }
 
 // ═══════════════════════════════════════════════════════════
 // RIWAYAT EVENT (dalam modal orang)
 // ═══════════════════════════════════════════════════════════
 let riwayatRowCount = 1;
-const eventOpts = () => (_eventsCache||[]).map(e=>`<option value="${e.id}">${e.nama}</option>`).join('');
+// Hanya event yang boleh DIKELOLA akun (/api/v1/events/dapat-dikelola).
+const eventOpts = () => (_eventsCache||[]).map(e=>`<option value="${e.id}">${escHtml(e.nama)}${e.tahun ? ' (' + e.tahun + ')' : ''}</option>`).join('');
 
 function buildRiwayatRow(idx) {
     return `
@@ -1571,7 +1778,7 @@ async function deleteRiwayat(riwayatId, orangId) {
     if (!confirm('Hapus riwayat ini?')) return;
     const r = await fetch(`/api/v1/riwayat-event/${riwayatId}`,{method:'DELETE',headers:{'X-CSRF-TOKEN':csrfToken,'Accept':'application/json'}});
     if (r.ok) { toast('success','Riwayat dihapus'); await buildOrangTabs({id:orangId}); }
-    else toast('error','Gagal menghapus');
+    else { const j = await r.json().catch(()=>({})); toast('error', j.message || 'Gagal menghapus'); }
 }
 
 async function saveRiwayat(orangId) {
@@ -1951,41 +2158,91 @@ async function buildEventTabs(data) {
     </div>`;
 
     // Tab 1: Cabor Event
-    const selectedCabors = (data?.cabors||[]).map(c=>c.id);
-    const hideWriteUI = _isViewMode || isReadOnly;
+    const selectedCabors = (data?.cabors||[]).map(c=>Number(c.id));
+    // Akun yang hanya boleh melihat event mendapat tampilan baca saja; server
+    // tetap menolak perubahan walau formulir dipaksa tampil.
+    const hideWriteUI = _isViewMode || isReadOnly || data?.dapat_dikelola === false;
     window._tempEventCabors = selectedCabors;
+    // Nama cabor tersimpan disimpan juga, supaya cabor yang tidak ada di daftar
+    // pilihan (mis. di luar tipe domain) tetap tampil dengan namanya.
+    window._tempEventCaborNama = Object.fromEntries((data?.cabors||[]).map(c => [Number(c.id), c.nama]));
+    // Cabor yang dipakai peserta tetapi belum tercatat pada daftar cabor event
+    // (data historis). Tidak pernah ditambahkan otomatis.
+    window._tempEventCaborHistoris = data?.cabor_riwayat_di_luar_daftar || [];
     window._tempEventHideWriteUI = hideWriteUI;
     setTimeout(() => onEventInfoChange(), 50);
+}
+
+/** Pilihan cabor yang sedang tercentang pada tab Cabor Event, bila sudah dirender. */
+function caborEventTercentang() {
+    const container = document.getElementById('tabSection_1');
+    const input = container ? Array.from(container.querySelectorAll('input[name="cabor_ids[]"]')) : [];
+    if (!input.length) return null;
+    return input.filter(i => i.checked).map(i => Number(i.value));
 }
 
 function onEventInfoChange() {
     const jenisId = document.getElementById('evJenisId')?.value;
     const eventType = document.getElementById('evJenisEvent')?.value || 'multi event';
-    const isMulti = eventType !== 'single event';
     const tipe = jenisId == 1 ? 'olahraga_prestasi' : jenisId == 2 ? 'olahraga_masyarakat' : null;
-    
-    const filteredCabor = tipe ? (_caborCache||[]).filter(c=>c.tipe===tipe) : (_caborCache||[]);
-    const selectedCabors = window._tempEventCabors || [];
+
+    // Akun bercabor hanya menawarkan cabornya sendiri; backend menolak cabor
+    // lain pada daftar cabor kegiatan.
+    const filteredCabor = (tipe ? (_caborCache||[]).filter(c=>c.tipe===tipe) : (_caborCache||[]))
+        .filter(c => userCaborId === null || c.id == userCaborId);
+
+    // Pilihan yang SEDANG tercentang dipertahankan saat tab dibangun ulang
+    // (misalnya karena Jenis Event atau Domain diganti). Dulu tab selalu
+    // dibangun ulang dari data awal sehingga centang baru pengguna hilang.
+    const sedang = caborEventTercentang();
+    const selectedCabors = (sedang ?? (window._tempEventCabors || [])).map(Number);
+    window._tempEventCabors = selectedCabors;
     const hideWriteUI = window._tempEventHideWriteUI;
-    
+    const namaTersimpan = window._tempEventCaborNama || {};
+    const namaCabor = id => (_caborCache||[]).find(c => Number(c.id) === Number(id))?.nama || namaTersimpan[id] || `Cabor #${id}`;
+
     const container = document.getElementById('tabSection_1');
     if (!container) return;
-    
+
+    // Cabor terpilih yang tidak ada di daftar pilihan domain ini tidak boleh
+    // lenyap diam-diam dari payload: tetap ditampilkan tercentang dengan
+    // keterangan, sehingga pengguna sendiri yang memutuskan melepasnya.
+    const idPilihan = new Set(filteredCabor.map(c => Number(c.id)));
+    const terpilihDiLuar = selectedCabors.filter(id => !idPilihan.has(id));
+    // Cabor historis yang belum dicentang. Yang ada di daftar pilihan domain
+    // diberi catatan pada kotaknya sendiri; sisanya diberi kotak di peringatan.
+    // Satu cabor hanya punya satu kotak.
+    const historis = (window._tempEventCaborHistoris || []).filter(h => !selectedCabors.includes(Number(h.id)));
+    const historisPerId = Object.fromEntries(historis.map(h => [Number(h.id), h]));
+    const historisDiLuarPilihan = historis.filter(h => !idPilihan.has(Number(h.id)));
+
+    // Single event tetap memakai radio, kecuali data lama sudah berisi lebih
+    // dari satu cabor — radio akan membuang cabor lain tanpa disadari.
+    const isMulti = eventType !== 'single event' || selectedCabors.length > 1;
+
     let tab1HTML = '';
     if (hideWriteUI) {
-        const selectedNames = filteredCabor
-            .filter(c => selectedCabors.includes(c.id))
-            .map(c => `<span class="badge bg-primary bg-opacity-10 text-primary rounded-pill px-3 py-2 me-2 mb-2 fs-6 border border-primary"><i class="bi bi-trophy me-1"></i>${c.nama}</span>`);
-        tab1HTML = selectedNames.length 
+        const selectedNames = selectedCabors
+            .map(id => `<span class="badge bg-primary bg-opacity-10 text-primary rounded-pill px-3 py-2 me-2 mb-2 fs-6 border border-primary"><i class="bi bi-trophy me-1"></i>${escHtml(namaCabor(id))}</span>`);
+        tab1HTML = selectedNames.length
             ? `<div class="d-flex flex-wrap gap-1 p-3">${selectedNames.join('')}</div>`
             : '<div class="text-center text-muted py-4">Tidak ada cabor terdaftar</div>';
     } else {
         const inputType = isMulti ? 'checkbox' : 'radio';
         const nameAttr = 'cabor_ids[]';
-        const infoMsg = tipe 
-            ? (isMulti ? 'Pilih beberapa cabor yang dipertandingkan.' : 'Anda hanya dapat memilih 1 cabor (Single Event).') 
+        const infoMsg = tipe
+            ? (isMulti ? 'Pilih beberapa cabor yang dipertandingkan. Cabor yang sudah terdaftar tetap tercentang; lepas centang hanya bila memang ingin mengeluarkannya.' : 'Anda hanya dapat memilih 1 cabor (Single Event).')
             : 'Silakan pilih Domain Sistem (Prestasi/Masyarakat) di Tab Info Dasar terlebih dahulu.';
-            
+
+        const kotak = (id, nama, tercentang, catatan = '') => `
+            <div class="col-md-4">
+                <div class="form-check p-2 border rounded shadow-sm bg-white" style="cursor:pointer;" onclick="document.getElementById('evCabor_${id}').click()">
+                    <input class="form-check-input ms-1 me-2" type="${inputType}" name="${nameAttr}" value="${id}" id="evCabor_${id}" ${tercentang?'checked':''} onclick="event.stopPropagation()">
+                    <label class="form-check-label fw-medium" for="evCabor_${id}">${escHtml(nama)}</label>
+                    ${catatan ? `<div class="small text-muted ms-4">${catatan}</div>` : ''}
+                </div>
+            </div>`;
+
         tab1HTML = `
         <div class="alert alert-${tipe?'info':'warning'} py-2 mb-4 d-flex align-items-center">
             <i class="bi bi-info-circle-fill me-2 fs-5"></i>
@@ -1994,18 +2251,26 @@ function onEventInfoChange() {
                 <small>${infoMsg}</small>
             </div>
         </div>
+        ${historis.length ? `
+        <div class="alert alert-warning py-2 mb-3 small" id="caborHistorisInfo">
+            <i class="bi bi-exclamation-triangle me-1"></i>
+            <strong>Data historis tidak konsisten:</strong> cabor berikut dipakai peserta kegiatan ini tetapi belum tercatat pada daftar cabor event.
+            Centang untuk menambahkannya secara eksplisit; tidak ada yang ditambahkan atau dihapus otomatis.
+            <div class="mt-1">${historis.map(h => `<span class="badge bg-warning-subtle text-dark border me-1">${escHtml(h.nama || `Cabor #${h.id}`)} · ${h.jumlah_keikutsertaan} keikutsertaan</span>`).join('')}</div>
+            ${historisDiLuarPilihan.length ? `<div class="row g-2 mt-1">
+                ${historisDiLuarPilihan.map(h => kotak(h.id, h.nama || `Cabor #${h.id}`, false, `${h.jumlah_keikutsertaan} keikutsertaan`)).join('')}
+            </div>` : ''}
+        </div>` : ''}
+        ${terpilihDiLuar.length ? `
+        <div class="small text-muted mb-2">Cabor terpilih di luar daftar domain saat ini (tetap tersimpan kecuali Anda melepas centangnya):</div>
+        <div class="row g-3 mb-3">${terpilihDiLuar.map(id => kotak(id, namaCabor(id), true, 'di luar daftar domain')).join('')}</div>` : ''}
         <div class="row g-3" id="eventCaborList">
-            ${filteredCabor.map(c=>`
-            <div class="col-md-4">
-                <div class="form-check p-2 border rounded shadow-sm bg-white" style="cursor:pointer;" onclick="document.getElementById('evCabor_${c.id}').click()">
-                    <input class="form-check-input ms-1 me-2" type="${inputType}" name="${nameAttr}" value="${c.id}" id="evCabor_${c.id}" ${selectedCabors.includes(c.id)?'checked':''} onclick="event.stopPropagation()">
-                    <label class="form-check-label fw-medium" for="evCabor_${c.id}">${c.nama}</label>
-                </div>
-            </div>`).join('')}
+            ${filteredCabor.map(c => kotak(c.id, c.nama, selectedCabors.includes(Number(c.id)),
+                historisPerId[Number(c.id)] ? `<span class="text-warning-emphasis">dipakai ${historisPerId[Number(c.id)].jumlah_keikutsertaan} keikutsertaan, belum terdaftar</span>` : '')).join('')}
             ${filteredCabor.length===0 && tipe ? '<div class="col-12 text-muted text-center py-4"><i class="bi bi-inbox fs-1 d-block mb-2 text-black-50"></i>Belum ada data cabor di domain ini.</div>' : ''}
         </div>`;
     }
-    
+
     container.innerHTML = tab1HTML;
 }
 
@@ -2143,31 +2408,39 @@ async function submitSimple(api, data) {
 // ═══ CUSTOM TABS UNTUK USER ════════════════════════════════
 async function buildUserTabs(data) {
     const isReadOnly = _isViewMode;
-    
+
     // Tab 1: Info User
     const tab1 = document.getElementById('tabSection_0');
-    const roles = PAGES['users'].filters[0].options;
+    const roles = (_rolesCache || []);
     const jenisOpts = _jenisCache || [];
     const caborOpts = _caborCache || [];
     const kabOpts = _kabKotaCache || [];
-    
+    const roleTerpilih = data?.roles?.[0]?.name || '';
+
     tab1.innerHTML = `
         <div class="row g-3">
             <div class="col-md-6">
                 <label class="form-label fw-bold">Nama Lengkap <span class="text-danger">*</span></label>
-                <input type="text" name="name" class="form-control" value="${data?.name||''}" required ${isReadOnly?'disabled':''}>
+                <input type="text" name="name" class="form-control" value="${escAttr(data?.name)}" required ${isReadOnly?'disabled':''}>
+                <div class="invalid-feedback" data-feedback="name"></div>
             </div>
             <div class="col-md-6">
                 <label class="form-label fw-bold">Username <span class="text-danger">*</span></label>
-                <input type="text" name="username" class="form-control" value="${data?.username||''}" required ${isReadOnly?'disabled':''}>
+                <input type="text" name="username" class="form-control" value="${escAttr(data?.username)}" required ${isReadOnly?'disabled':''}>
+                <div class="form-text">Huruf, angka, titik, garis bawah, dan strip.</div>
+                <div class="invalid-feedback" data-feedback="username"></div>
             </div>
             <div class="col-md-6">
-                <label class="form-label fw-bold">Email <span class="text-danger">*</span></label>
-                <input type="email" name="email" class="form-control" value="${data?.email||''}" required ${isReadOnly?'disabled':''}>
+                <label class="form-label fw-bold">Email <small class="text-muted">(opsional)</small></label>
+                <input type="email" name="email" class="form-control" value="${escAttr(data?.email)}" ${isReadOnly?'disabled':''}>
+                <div class="form-text">Akun Admin Dispora Kab/Kota diminta melengkapi emailnya sendiri saat login pertama.</div>
+                <div class="invalid-feedback" data-feedback="email"></div>
             </div>
             <div class="col-md-6">
-                <label class="form-label fw-bold">Password ${data?'(Kosongkan jika tidak diubah)':'<span class="text-danger">*</span>'}</label>
-                <input type="password" name="password" class="form-control" ${isReadOnly?'disabled':''} ${!data?'required':''}>
+                <label class="form-label fw-bold">Password ${data?'<small class="text-muted">(kosongkan bila tidak diubah)</small>':'<span class="text-danger">*</span>'}</label>
+                <input type="password" name="password" class="form-control" autocomplete="new-password" ${isReadOnly?'disabled':''} ${!data?'required':''}>
+                <div class="form-text">Minimal 8 karakter, memuat huruf, angka, dan simbol.</div>
+                <div class="invalid-feedback" data-feedback="password"></div>
             </div>
             <div class="col-md-12">
                 <hr>
@@ -2176,83 +2449,529 @@ async function buildUserTabs(data) {
                 <label class="form-label fw-bold">Role Akses <span class="text-danger">*</span></label>
                 <select name="role" id="userRole" class="form-select" required ${isReadOnly?'disabled':''}>
                     <option value="">-- Pilih Role --</option>
-                    ${roles.map(r=>`<option value="${r.v}" ${data?.roles?.[0]?.name===r.v?'selected':''}>${r.l}</option>`).join('')}
+                    ${roles.map(r=>`<option value="${escAttr(r.name)}" ${roleTerpilih===r.name?'selected':''}>${escHtml(r.name)}</option>`).join('')}
                 </select>
+                <div class="invalid-feedback" data-feedback="role"></div>
             </div>
             <div class="col-md-6 mb-3 d-flex align-items-end">
                 <div class="form-check form-switch ms-2">
+                    <!-- Nilai selalu terkirim: tanpa input tersembunyi ini, switch yang
+                         dimatikan tidak muncul di payload dan akun tidak pernah bisa
+                         dinonaktifkan lewat formulir. -->
+                    <input type="hidden" name="is_active" value="0">
                     <input class="form-check-input" type="checkbox" name="is_active" id="userActive" value="1" ${data ? (data.is_active ? 'checked' : '') : 'checked'} ${isReadOnly?'disabled':''}>
                     <label class="form-check-label" for="userActive">Status Aktif</label>
                 </div>
             </div>
-            
-            <!-- Dynamic Scopes -->
+
+            <div class="col-12">
+                <div class="alert alert-light border small mb-0" id="ringkasanCakupan"></div>
+            </div>
+
+            <!-- Dimensi cakupan, tampil menurut kebutuhan role -->
             <div class="col-md-4" id="wrapJenis" style="display:none;">
-                <label class="form-label fw-bold text-primary">Domain Sistem <span class="text-danger">*</span></label>
+                <label class="form-label fw-bold text-primary">Domain / Bidang <span class="text-danger" id="wajibJenis" style="display:none;">*</span></label>
                 <select name="jenis_id" id="userJenis" class="form-select" ${isReadOnly?'disabled':''}>
-                    <option value="">-- Pilih --</option>
-                    ${jenisOpts.map(j=>`<option value="${j.id}" ${data?.jenis_id===j.id?'selected':''}>${j.nama}</option>`).join('')}
+                    <option value="">-- Semua domain --</option>
+                    ${jenisOpts.map(j=>`<option value="${j.id}" ${String(data?.jenis_id)===String(j.id)?'selected':''}>${escHtml(j.nama)}</option>`).join('')}
                 </select>
+                <div class="invalid-feedback" data-feedback="jenis_id"></div>
             </div>
             <div class="col-md-4" id="wrapKabKota" style="display:none;">
-                <label class="form-label fw-bold text-success">Kab/Kota <span class="text-danger">*</span></label>
+                <label class="form-label fw-bold text-success">Kab/Kota <span class="text-danger" id="wajibKab" style="display:none;">*</span></label>
                 <select name="kab_kota_id" id="userKabKota" class="form-select select2-init" ${isReadOnly?'disabled':''}>
-                    <option value="">-- Pilih --</option>
-                    ${kabOpts.map(k=>`<option value="${k.id}" ${data?.kab_kota_id===k.id?'selected':''}>${k.name}</option>`).join('')}
+                    <option value="">-- Seluruh kab/kota --</option>
+                    ${kabOpts.map(k=>`<option value="${k.id}" ${String(data?.kab_kota_id)===String(k.id)?'selected':''}>${escHtml(k.name)}</option>`).join('')}
                 </select>
+                <div class="invalid-feedback" data-feedback="kab_kota_id"></div>
             </div>
             <div class="col-md-4" id="wrapCabor" style="display:none;">
-                <label class="form-label fw-bold text-warning">Cabor/Inorga <span class="text-danger">*</span></label>
+                <label class="form-label fw-bold text-warning">Cabor / Inorga <span class="text-danger" id="wajibCabor" style="display:none;">*</span></label>
                 <select name="cabor_id" id="userCabor" class="form-select select2-init" ${isReadOnly?'disabled':''}>
-                    <option value="">-- Pilih --</option>
-                    ${caborOpts.map(c=>`<option value="${c.id}" ${data?.cabor_id===c.id?'selected':''}>${c.nama}</option>`).join('')}
+                    <option value="">-- Seluruh cabor --</option>
+                    ${caborOpts.map(c=>`<option value="${c.id}" ${String(data?.cabor_id)===String(c.id)?'selected':''}>${escHtml(c.nama)}</option>`).join('')}
                 </select>
+                <div class="invalid-feedback" data-feedback="cabor_id"></div>
+            </div>
+
+            <!-- Penugasan organisasi: hanya untuk role organisasi. Pilihan
+                 dibatasi server pada domain, cabor, wilayah, dan tingkat akun. -->
+            <div class="col-12" id="wrapPenugasan" style="display:none;">
+                <label class="form-label fw-bold" for="cariOrganisasiPenugasan">Penugasan Organisasi</label>
+                <div class="form-text mb-2">Organisasi yang boleh diubah dan dihapus akun ini. Hanya organisasi dalam domain, cabor, wilayah, dan tingkat akun yang ditawarkan; penugasan tidak memperluas cakupan data akun. Organisasi baru buatan akun ini otomatis ditugaskan kepadanya.</div>
+                <div id="penugasanTerpilih" class="d-flex flex-wrap gap-1 mb-2"></div>
+                ${isReadOnly ? '' : `
+                <input type="search" class="form-control form-control-sm mb-2" id="cariOrganisasiPenugasan" placeholder="Cari nama organisasi...">
+                <div id="hasilOrganisasiPenugasan" class="border rounded small" style="max-height:220px;overflow-y:auto"></div>`}
+                <div class="invalid-feedback d-block" data-feedback="organisasi_ids"></div>
             </div>
         </div>
     `;
 
-    // Dynamic Logic
-    const roleEl = document.getElementById('userRole');
-    const jenisEl = document.getElementById('userJenis');
-    const caborEl = document.getElementById('userCabor');
-    const wrapJenis = document.getElementById('wrapJenis');
-    const wrapKab = document.getElementById('wrapKabKota');
-    const wrapCabor = document.getElementById('wrapCabor');
-    
-    function toggleScopes() {
-        const r = roleEl.value || '';
-        const jId = jenisEl.value || '';
+    // ── Penugasan organisasi ──────────────────────────────────────────
+    window._penugasanMap = new Map((data?.organisasi_ditugaskan || []).map(o => [o.id, o.nama]));
+    window._penugasanAktif = false;
+    let _timerPenugasan = null;
 
-        const isDaerah = r.includes('Kab/Kota') || r.includes('Kwarcab') || r.includes('Pengcab');
-        const isCaborRole = r.includes('Cabor') || r.includes('Inorga') || r.includes('NPCI');
-        const isDomain = r.includes('Koni') || r.includes('Kormi') || r.includes('NPCI') || r.includes('Dispora') || r.includes('Inorga') || r.includes('Cabor') || r.includes('Pengprov') || r.includes('Pengcab');
-        
-        // Cabor muncul jika jenis sistem yang dipilih adalah Olahraga Prestasi (1) atau Olahraga Masyarakat (2)
-        const isCabor = (jId == 1 || jId == 2);
+    function tampilkanPenugasanTerpilih() {
+        const el = document.getElementById('penugasanTerpilih');
+        if (!el) return;
+        const isi = Array.from(window._penugasanMap.entries()).map(([id, nama]) =>
+            `<span class="badge bg-primary bg-opacity-10 text-primary border d-inline-flex align-items-center gap-1">${escHtml(nama)}${isReadOnly ? '' :
+                `<button type="button" class="btn-close" style="font-size:.55rem" aria-label="Lepas ${escAttr(nama)}" data-lepas-org="${id}"></button>`}</span>`);
+        el.innerHTML = isi.length ? isi.join('') : '<span class="text-muted small">Belum ada organisasi yang ditugaskan.</span>';
+        el.querySelectorAll('[data-lepas-org]').forEach(b => b.addEventListener('click', () => {
+            window._penugasanMap.delete(Number(b.dataset.lepasOrg));
+            tampilkanPenugasanTerpilih();
+            cariKandidatPenugasan();
+        }));
+    }
 
-        wrapKab.style.display = isDaerah ? 'block' : 'none';
-        wrapJenis.style.display = isDomain ? 'block' : 'none';
-        wrapCabor.style.display = isCabor ? 'block' : 'none';
-        
-        // Filter dropdown Cabor sesuai Domain Sistem
-        if (jId == 1 || jId == 2) {
-            const tipeMap = { 1: 'olahraga_prestasi', 2: 'olahraga_masyarakat' };
-            const filtered = caborOpts.filter(c => c.tipe === tipeMap[jId]);
-            const currentVal = caborEl.value;
-            caborEl.innerHTML = '<option value="">-- Pilih --</option>' + 
-                filtered.map(c => `<option value="${c.id}" ${currentVal == c.id ? 'selected' : ''}>${c.nama}</option>`).join('');
-        } else {
-            const currentVal = caborEl.value;
-            caborEl.innerHTML = '<option value="">-- Pilih --</option>' + 
-                caborOpts.map(c => `<option value="${c.id}" ${currentVal == c.id ? 'selected' : ''}>${c.nama}</option>`).join('');
+    async function cariKandidatPenugasan() {
+        const hasil = document.getElementById('hasilOrganisasiPenugasan');
+        if (!hasil || !window._penugasanAktif) return;
+        const params = new URLSearchParams({
+            role: roleEl.value || '',
+            jenis_id: jenisEl.value || '',
+            kab_kota_id: document.getElementById('userKabKota').value || '',
+            cabor_id: caborEl.value || '',
+            search: document.getElementById('cariOrganisasiPenugasan')?.value || '',
+        });
+        hasil.innerHTML = '<div class="p-2 text-muted">Memuat...</div>';
+        try {
+            const r = await fetch(`/api/v1/penugasan-organisasi/kandidat?${params}`, {headers: {'Accept': 'application/json'}, credentials: 'same-origin'});
+            const j = await r.json();
+            if (!r.ok) {
+                hasil.innerHTML = `<div class="p-2 text-danger">${escHtml(j.message || 'Daftar organisasi tidak dapat dimuat.')}</div>`;
+                return;
+            }
+            const daftar = j.data || [];
+            hasil.innerHTML = daftar.length ? daftar.map(o => `
+                <label class="d-flex align-items-start gap-2 px-2 py-1 border-bottom mb-0" style="cursor:pointer">
+                    <input type="checkbox" class="form-check-input mt-1" data-pilih-org="${o.id}" data-nama="${escAttr(o.nama)}" ${window._penugasanMap.has(o.id) ? 'checked' : ''}>
+                    <span><strong>${escHtml(o.nama)}</strong><br><span class="text-muted">${escHtml([o.bidang, o.cabor, o.kab_kota, o.skala].filter(Boolean).join(' · '))}</span></span>
+                </label>`).join('')
+                : '<div class="p-2 text-muted">Tidak ada organisasi yang sesuai cakupan akun ini. Lengkapi domain, cabor, atau wilayah terlebih dahulu.</div>';
+            hasil.querySelectorAll('[data-pilih-org]').forEach(cb => cb.addEventListener('change', () => {
+                const id = Number(cb.dataset.pilihOrg);
+                cb.checked ? window._penugasanMap.set(id, cb.dataset.nama) : window._penugasanMap.delete(id);
+                tampilkanPenugasanTerpilih();
+            }));
+        } catch (e) {
+            hasil.innerHTML = '<div class="p-2 text-danger">Daftar organisasi tidak dapat dimuat.</div>';
         }
     }
 
-    if(roleEl) roleEl.addEventListener('change', toggleScopes);
-    if(jenisEl) jenisEl.addEventListener('change', toggleScopes);
-    
+    function segarkanPenugasan() {
+        const r = roles.find(x => x.name === (roleEl.value || ''));
+        window._penugasanAktif = !!(r && r.pakai_penugasan);
+        document.getElementById('wrapPenugasan').style.display = window._penugasanAktif ? 'block' : 'none';
+        tampilkanPenugasanTerpilih();
+        clearTimeout(_timerPenugasan);
+        _timerPenugasan = setTimeout(cariKandidatPenugasan, 250);
+    }
+
+    document.getElementById('cariOrganisasiPenugasan')?.addEventListener('input', () => {
+        clearTimeout(_timerPenugasan);
+        _timerPenugasan = setTimeout(cariKandidatPenugasan, 350);
+    });
+
+    const roleEl  = document.getElementById('userRole');
+    const jenisEl = document.getElementById('userJenis');
+    const caborEl = document.getElementById('userCabor');
+
+    function cakupanRole(namaRole) {
+        const r = roles.find(x => x.name === namaRole);
+        // Role yang belum dipilih: ketiganya ditawarkan sebagai opsional agar
+        // tidak ada dimensi yang tersembunyi tanpa sebab.
+        return r ? r.cakupan : {jenis:'opsional', kab_kota:'opsional', cabor:'opsional'};
+    }
+
+    // Label dimensi yang tidak dipilih karena role menaunginya seluruhnya.
+    // "Semua Bidang" bukan record domain: nilai yang terkirim tetap kosong dan
+    // backend menentukannya dari role, bukan dari payload.
+    const LABEL_SEMUA = { jenis: 'Semua Bidang', kab_kota: '—', cabor: '—' };
+    const opsiAsli = new Map();
+
+    function terapkanKebutuhan(wrapId, wajibId, selectEl, status, dimensi, c) {
+        const wrap = document.getElementById(wrapId);
+        const tanda = document.getElementById(wajibId);
+        if (!opsiAsli.has(selectEl)) opsiAsli.set(selectEl, selectEl.innerHTML);
+
+        // Nilai pilihan pengguna diingat supaya kembali bila role diganti lagi.
+        if (!selectEl.dataset.dikunciRole) selectEl.dataset.nilaiDipilih = selectEl.value;
+
+        wrap.style.display = 'block';
+        tanda.style.display = status === 'wajib' ? 'inline' : 'none';
+
+        if (status === 'semua' || status === 'tetap') {
+            let label = LABEL_SEMUA[dimensi];
+            let nilai = '';
+            if (status === 'tetap') {
+                nilai = String(c.nilai_tetap?.[dimensi] ?? '');
+                const tmp = document.createElement('select');
+                tmp.innerHTML = opsiAsli.get(selectEl);
+                label = Array.from(tmp.options).find(o => o.value === nilai)?.text || nilai;
+            }
+            selectEl.innerHTML = `<option value="${escAttr(nilai)}" selected>${escHtml(label)}</option>`;
+            selectEl.disabled = true;
+            selectEl.required = false;
+            selectEl.dataset.dikunciRole = '1';
+            selectEl.title = status === 'tetap'
+                ? 'Ditetapkan oleh role ini'
+                : 'Role ini menaungi seluruh nilai; tidak perlu dipilih';
+            return;
+        }
+
+        if (selectEl.dataset.dikunciRole) {
+            selectEl.innerHTML = opsiAsli.get(selectEl);
+            selectEl.value = selectEl.dataset.nilaiDipilih || '';
+            delete selectEl.dataset.dikunciRole;
+            selectEl.title = '';
+        }
+        selectEl.disabled = isReadOnly;
+        selectEl.required = (status === 'wajib') && !isReadOnly;
+    }
+
+    function toggleScopes() {
+        const c = cakupanRole(roleEl.value || '');
+
+        terapkanKebutuhan('wrapJenis', 'wajibJenis', jenisEl, c.jenis, 'jenis', c);
+        terapkanKebutuhan('wrapKabKota', 'wajibKab', document.getElementById('userKabKota'), c.kab_kota, 'kab_kota', c);
+        terapkanKebutuhan('wrapCabor', 'wajibCabor', caborEl, c.cabor, 'cabor', c);
+
+        // Daftar cabor mengikuti domain yang dipilih bila domainnya memang
+        // mengenal cabor; tanpa domain, seluruh cabor ditawarkan. Cabor yang
+        // dikunci role tidak disusun ulang.
+        if (!caborEl.dataset.dikunciRole) {
+            const jId = jenisEl.value || '';
+            const tipeMap = { '1': 'olahraga_prestasi', '2': 'olahraga_masyarakat' };
+            const nilaiCabor = caborEl.value;
+            const daftar = tipeMap[jId] ? caborOpts.filter(c => c.tipe === tipeMap[jId]) : caborOpts;
+            caborEl.innerHTML = '<option value="">-- Seluruh cabor --</option>' +
+                daftar.map(c => `<option value="${c.id}" ${String(nilaiCabor)===String(c.id)?'selected':''}>${escHtml(c.nama)}</option>`).join('');
+        }
+
+        document.getElementById('ringkasanCakupan').innerHTML = ringkasanCakupan(roleEl.value || '', c);
+        segarkanPenugasan();
+    }
+
+    function ringkasanCakupan(namaRole, c) {
+        if (!namaRole) return 'Pilih role terlebih dahulu untuk melihat cakupan data yang akan diperoleh akun ini.';
+        const r = roles.find(x => x.name === namaRole);
+        if (r && r.superadmin) return '<strong>SuperAdmin</strong> — seluruh domain, wilayah, dan cabor, termasuk pengelolaan akun, role, dan tindakan reset keamanan.';
+        const tetapJenis = () => {
+            const j = (jenisOpts || []).find(x => String(x.id) === String(c.nilai_tetap?.jenis));
+            return j ? j.nama : 'domain yang ditetapkan';
+        };
+        const bagian = [];
+        bagian.push({
+            wajib: 'hanya domain yang dipilih',
+            opsional: 'domain yang dipilih bila diisi, seluruh domain bila dikosongkan',
+            semua: '<strong>Semua Bidang</strong>',
+            tetap: `hanya <strong>${escHtml(tetapJenis())}</strong> (ditetapkan role)`,
+        }[c.jenis]);
+        bagian.push({
+            wajib: 'hanya kabupaten/kota yang dipilih',
+            opsional: 'kabupaten/kota yang dipilih bila diisi, seluruh wilayah bila dikosongkan',
+            semua: 'seluruh kabupaten/kota',
+            tetap: 'wilayah yang ditetapkan role',
+        }[c.kab_kota]);
+        bagian.push({
+            wajib: 'hanya cabor yang dipilih',
+            opsional: 'cabor yang dipilih bila diisi, seluruh cabor bila dikosongkan',
+            semua: 'seluruh cabor yang relevan',
+            tetap: 'cabor yang ditetapkan role',
+        }[c.cabor]);
+        const baca = r && r.hanya_baca ? ' Role ini bersifat <strong>baca saja</strong>.' : '';
+        const bukanAdmin = (c.jenis === 'semua')
+            ? ' Cakupan lintas bidang <em>tidak</em> memberikan kewenangan mengelola akun, role, atau reset keamanan.'
+            : '';
+        return `<strong>${escHtml(namaRole)}</strong> — cakupan data: ${bagian.join('; ')}.${baca}${bukanAdmin}`;
+    }
+
+    if (roleEl)  roleEl.addEventListener('change', toggleScopes);
+    // Wilayah dan cabor mengubah daftar organisasi yang sah ditugaskan.
+    document.getElementById('userKabKota')?.addEventListener('change', segarkanPenugasan);
+    caborEl?.addEventListener('change', segarkanPenugasan);
+    if (jenisEl) jenisEl.addEventListener('change', toggleScopes);
+
     toggleScopes();
-    
+}
+
+// ═══ DAFTAR ROLE (baca saja) ══════════════════════════════
+// Batas fitur yang disengaja: role tidak dapat ditambah, diubah nama, atau
+// dihapus dari sini, dan permission granular tidak ditampilkan sama sekali —
+// tabel `permissions` kosong dan tidak ada pemeriksaan `can()` di backend,
+// sehingga menampilkannya hanya menjanjikan pengaturan tanpa penegak.
+// Yang ditampilkan adalah kewenangan yang benar-benar ditegakkan: route
+// berpenjaga `role:...`, aturan baca-saja, dan cakupan data.
+
+async function bukaDaftarRole() {
+    let payload;
+    try {
+        const r = await fetch('/api/v1/roles', {
+            headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+            credentials: 'same-origin'
+        });
+        if (!r.ok) throw new Error('Daftar role tidak dapat dimuat.');
+        payload = await r.json();
+    } catch (e) {
+        Swal.fire({icon: 'error', title: 'Gagal', text: e.message});
+        return;
+    }
+
+    const roles = payload.data || [];
+    const catatan = payload.catatan || {};
+
+    const lencanaCakupan = (c) => {
+        const peta = {jenis: 'Domain', kab_kota: 'Kab/Kota', cabor: 'Cabor'};
+        const bagian = Object.entries(peta).map(([k, label]) => {
+            if (c[k] === 'wajib') return `<span class="badge bg-danger-subtle text-danger border border-danger-subtle">${label}: wajib</span>`;
+            if (c[k] === 'opsional') return `<span class="badge bg-light text-dark border">${label}: opsional</span>`;
+            return `<span class="badge bg-light text-muted border">${label}: —</span>`;
+        });
+        return bagian.join(' ');
+    };
+
+    const baris = roles.map(r => `
+        <tr>
+            <td>
+                <strong>${escHtml(r.name)}</strong>
+                ${r.superadmin ? '<span class="badge bg-dark ms-1">SuperAdmin</span>' : ''}
+                ${r.lintas_domain && !r.superadmin ? '<span class="badge bg-primary ms-1">Lintas domain</span>' : ''}
+                ${r.hanya_baca ? '<span class="badge bg-secondary ms-1">Baca saja</span>' : ''}
+            </td>
+            <td class="text-center">${r.users_count}</td>
+            <td>${lencanaCakupan(r.cakupan)}</td>
+            <td>
+                ${r.kewenangan_khusus.length
+                    ? `<details><summary class="small text-primary" style="cursor:pointer">${r.kewenangan_khusus.length} endpoint khusus</summary>
+                         <ul class="small mb-0 mt-1 ps-3">${r.kewenangan_khusus.map(k => `<li><code>${escHtml(k)}</code></li>`).join('')}</ul>
+                       </details>`
+                    : '<span class="text-muted small">Tidak ada endpoint yang dikhususkan untuk role ini</span>'}
+            </td>
+        </tr>`).join('');
+
+    Swal.fire({
+        title: 'Daftar Role dan Kewenangannya',
+        width: '56rem',
+        html: `
+            <div class="text-start">
+                <div class="alert alert-info small">
+                    <div><strong>Batas fitur pengelolaan role.</strong></div>
+                    <div>${escHtml(catatan.kelola_role || '')}</div>
+                    <div class="mt-1">${escHtml(catatan.permission_granular || '')}</div>
+                </div>
+                <div class="table-responsive" style="max-height:52vh">
+                    <table class="table table-sm table-hover align-middle">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Role</th>
+                                <th class="text-center">Akun</th>
+                                <th>Cakupan wajib</th>
+                                <th>Kewenangan yang ditegakkan</th>
+                            </tr>
+                        </thead>
+                        <tbody>${baris}</tbody>
+                    </table>
+                </div>
+                <p class="small text-muted mb-0">
+                    Penetapan role untuk sebuah akun dilakukan lewat tombol Edit pada daftar akun.
+                </p>
+            </div>`,
+        confirmButtonText: 'Tutup'
+    });
+}
+
+// ═══ TINDAKAN DUKUNGAN AKUN (SuperAdmin) ══════════════════
+// Tombolnya hanya jalan pintas. Kewenangan, autentikasi ulang, pembatalan sesi,
+// dan pencatatan audit seluruhnya dikerjakan server.
+
+let _resetSedangBerjalan = false;
+
+async function ambilAkun(id) {
+    const r = await fetch(`/api/v1/users/${id}`, {
+        headers: {'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest'},
+        credentials: 'same-origin'
+    });
+    if (!r.ok) throw new Error('Akun tidak ditemukan atau sudah dihapus. Muat ulang daftar akun.');
+    return r.json();
+}
+
+/**
+ * Dialog konfirmasi yang menyebutkan akun sasaran secara jelas, lalu meminta
+ * SuperAdmin mengautentikasi ulang dirinya.
+ */
+async function konfirmasiTindakanAkun(akun, judul, peringatanHtml, warna) {
+    const hasil = await Swal.fire({
+        title: judul,
+        html: `
+            <div class="text-start">
+                <div class="alert alert-secondary py-2">
+                    Akun sasaran:<br>
+                    <strong>${escHtml(akun.name)}</strong><br>
+                    <span class="text-muted">${escHtml(akun.username)}${akun.email ? ' · ' + escHtml(akun.email) : ''}</span>
+                </div>
+                ${peringatanHtml}
+                <label class="form-label fw-bold mt-2">Alasan tindakan <span class="text-danger">*</span></label>
+                <input id="swAlasan" class="form-control" placeholder="Contoh: permintaan lisan operator, terverifikasi via telepon">
+                <label class="form-label fw-bold mt-3">Password Anda <span class="text-danger">*</span></label>
+                <input id="swPassword" type="password" class="form-control" autocomplete="current-password">
+                <label class="form-label fw-bold mt-3">Kode OTP Anda <span class="text-danger">*</span></label>
+                <input id="swOtp" inputmode="numeric" maxlength="6" class="form-control" placeholder="6 angka">
+            </div>`,
+        icon: 'warning',
+        confirmButtonColor: warna,
+        showCancelButton: true,
+        confirmButtonText: 'Lanjutkan',
+        cancelButtonText: 'Batal',
+        focusConfirm: false,
+        preConfirm: () => {
+            const alasan = document.getElementById('swAlasan').value.trim();
+            const password = document.getElementById('swPassword').value;
+            const otp = document.getElementById('swOtp').value.trim();
+            if (!alasan) { Swal.showValidationMessage('Alasan tindakan wajib diisi.'); return false; }
+            if (!password) { Swal.showValidationMessage('Password Anda wajib diisi.'); return false; }
+            if (!/^\d{6}$/.test(otp)) { Swal.showValidationMessage('Kode OTP terdiri dari 6 angka.'); return false; }
+            return {alasan, password, otp};
+        }
+    });
+
+    return hasil.isConfirmed ? hasil.value : null;
+}
+
+async function kirimTindakanAkun(url, akun, isian) {
+    const r = await fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'X-CSRF-TOKEN': csrfToken
+        },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+            current_password: isian.password,
+            one_time_password: isian.otp,
+            alasan: isian.alasan,
+            // Server menolak bila username sasaran sudah berubah sejak dialog
+            // ini dibuka.
+            konfirmasi_username: akun.username
+        })
+    });
+
+    const body = await r.json().catch(() => ({}));
+
+    if (!r.ok) {
+        const pesan = body.errors
+            ? Object.values(body.errors).flat().join('\n')
+            : (body.message || 'Tindakan gagal diproses.');
+        throw new Error(pesan);
+    }
+
+    return body;
+}
+
+async function resetMfaAkun(id) {
+    if (_resetSedangBerjalan) return;
+    try {
+        const akun = await ambilAkun(id);
+        const isian = await konfirmasiTindakanAkun(
+            akun,
+            'Reset MFA akun ini?',
+            `<div class="alert alert-warning py-2 small mb-0">
+                Secret MFA dan seluruh recovery code akun ini dihapus, dan sesi serta token lamanya dibatalkan.
+                Password dan email <strong>tidak</strong> berubah. Pemiliknya wajib memasang MFA baru pada login berikutnya.
+             </div>`,
+            '#d97706'
+        );
+        if (!isian) return;
+
+        _resetSedangBerjalan = true;
+        const hasil = await kirimTindakanAkun(`/admin/users/${id}/reset-mfa`, akun, isian);
+        await Swal.fire({icon: 'success', title: 'Selesai', text: hasil.message});
+        reloadTable();
+    } catch (e) {
+        Swal.fire({icon: 'error', title: 'Gagal', text: e.message});
+    } finally {
+        _resetSedangBerjalan = false;
+    }
+}
+
+async function resetPasswordAkun(id) {
+    if (_resetSedangBerjalan) return;
+    try {
+        const akun = await ambilAkun(id);
+        const isian = await konfirmasiTindakanAkun(
+            akun,
+            'Reset password akun ini?',
+            `<div class="alert alert-warning py-2 small mb-0">
+                Password sementara acak dibuat untuk akun ini dan hanya ditampilkan sekali.
+                Sesi serta token lamanya dibatalkan, dan pemiliknya wajib mengganti password sebelum membuka fitur pendataan.
+                MFA <strong>tidak</strong> ikut direset.
+             </div>`,
+            '#dc2626'
+        );
+        if (!isian) return;
+
+        _resetSedangBerjalan = true;
+        const hasil = await kirimTindakanAkun(`/admin/users/${id}/reset-password`, akun, isian);
+
+        await Swal.fire({
+            icon: 'success',
+            title: 'Password sementara dibuat',
+            html: `
+                <p class="text-start small">${escHtml(hasil.message)}</p>
+                <div class="input-group">
+                    <input id="pwSementara" class="form-control text-center fw-bold" readonly value="${escAttr(hasil.password_sementara)}">
+                    <button class="btn btn-outline-secondary" type="button" onclick="salinPasswordSementara()">Salin</button>
+                </div>
+                <p class="text-danger small mt-2 mb-0">Password ini tidak dapat ditampilkan ulang. Sampaikan melalui kanal tepercaya, jangan lewat pesan terbuka.</p>`,
+            confirmButtonText: 'Sudah saya catat'
+        });
+
+        reloadTable();
+    } catch (e) {
+        Swal.fire({icon: 'error', title: 'Gagal', text: e.message});
+    } finally {
+        _resetSedangBerjalan = false;
+    }
+}
+
+function salinPasswordSementara() {
+    const el = document.getElementById('pwSementara');
+    if (!el) return;
+    el.select();
+    navigator.clipboard?.writeText(el.value);
+}
+
+function escHtml(t) {
+    return String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function escAttr(t) {
+    return escHtml(t ?? '');
+}
+
+/** Menempelkan pesan galat validasi pada field yang bermasalah. */
+function tampilkanGalatField(errors) {
+    document.querySelectorAll('#crudForm .is-invalid').forEach(el => el.classList.remove('is-invalid'));
+    document.querySelectorAll('#crudForm [data-feedback]').forEach(el => el.textContent = '');
+
+    let pertama = null;
+    Object.entries(errors || {}).forEach(([field, pesan]) => {
+        const teks = Array.isArray(pesan) ? pesan.join(' ') : String(pesan);
+        const input = document.querySelector(`#crudForm [name="${field}"]:not([type="hidden"])`);
+        const box = document.querySelector(`#crudForm [data-feedback="${field}"]`);
+        if (box) box.textContent = teks;
+        if (input) {
+            input.classList.add('is-invalid');
+            if (!pertama) pertama = input;
+        }
+    });
+
+    if (pertama) pertama.focus();
+    return !!pertama;
 }
 
 async function buildOperatorTabs(data) {
@@ -2262,13 +2981,9 @@ async function buildOperatorTabs(data) {
     const caborOpts = _caborCache || [];
     const kabOpts = _kabKotaCache || [];
     
-    // Fetch roles list
-    let rolesOpts = [];
-    try {
-        const rolesResp = await fetch('/api/v1/users?per_page=1', {headers:{'Accept':'application/json','X-CSRF-TOKEN':csrfToken}});
-    } catch(e) {}
-    // Use the same roles from users config
-    rolesOpts = PAGES['users']?.filters?.[0]?.options || [];
+    // Daftar role dibaca dari tabel `roles` (id sungguhan), sama seperti
+    // halaman User & Role.
+    const rolesOpts = _rolesCache || [];
 
     tab0.innerHTML = `
         <div class="row g-3">
@@ -2295,7 +3010,7 @@ async function buildOperatorTabs(data) {
                 <label class="form-label fw-bold">Role <span class="text-danger">*</span></label>
                 <select name="role_id" id="opRole" class="form-select" required ${isRO?'disabled':''}>
                     <option value="">-- Pilih Role --</option>
-                    ${rolesOpts.map(r=>`<option value="" data-role-name="${r.v}" ${data?.role?.name===r.v?'selected':''}>${r.l}</option>`).join('')}
+                    ${rolesOpts.map(r=>`<option value="${r.id}" ${String(data?.role_id)===String(r.id)?'selected':''}>${escHtml(r.name)}</option>`).join('')}
                 </select>
             </div>
             <div class="col-md-6">
@@ -2426,10 +3141,14 @@ async function submitMultiTabForm() {
             });
         });
         
-        // Status orang TIDAK disimpan lewat /api/v1/orang: endpoint itu tidak
-        // pernah membaca status_list, sehingga statusnya dulu hilang diam-diam.
-        // Penyimpanannya memakai endpoint khusus yang sudah ada beserta
-        // otorisasi jenis/cabor-nya sendiri.
+        // Orang BARU disimpan bersama status awalnya dalam satu permintaan dan
+        // satu transaksi, supaya tidak pernah ada orang tanpa status yang
+        // hilang dari pandangan pembuatnya (atau terlihat oleh akun lain).
+        // Saat MENGUBAH, status tetap disimpan lewat endpoint batch khusus
+        // beserta otorisasi jenis/cabor-nya sendiri.
+        if (!editingId) {
+            formData.append('status_items', JSON.stringify(statusItems.map(({id, is_active, ...isi}) => isi)));
+        }
 
         if (editingId) formData.append('_method', 'PUT');
 
@@ -2448,7 +3167,7 @@ async function submitMultiTabForm() {
         // Batch kosong tidak dikirim: endpoint menolaknya, dan mengirim daftar
         // kosong berarti menghapus status yang sudah ada hanya karena tabnya
         // tidak diisi.
-        if (orangId && statusItems.length) {
+        if (editingId && orangId && statusItems.length) {
             const rs = await fetch(`/api/v1/orang/${orangId}/status/batch`, {
                 method: 'POST',
                 headers: {'X-CSRF-TOKEN':csrfToken,'Content-Type':'application/json','Accept':'application/json'},
@@ -2585,20 +3304,33 @@ async function submitMultiTabForm() {
             Swal.fire({icon: 'error',title: 'Gagal Menyimpan',html: e.errors ? Object.values(e.errors).flat().join('<br>') : (e.message || 'Gagal menyimpan')});
         }
     } else if (pageSlug === 'users') {
-        const data = Object.fromEntries(new FormData(formEl));
+        const fd = new FormData(formEl);
+        const data = Object.fromEntries(fd);
+
+        // Switch "Status Aktif" mengirim dua nilai (hidden 0 + checkbox 1);
+        // yang benar adalah yang terakhir, jadi dibaca eksplisit di sini.
+        // Tanpa ini, switch yang dimatikan tidak pernah sampai ke server dan
+        // akun tidak dapat dinonaktifkan.
+        data.is_active = fd.getAll('is_active').pop() === '1';
+
+        // Penugasan organisasi dikirim utuh bagi role organisasi; role lain
+        // mengirim daftar kosong sehingga penugasan lamanya dilepas.
+        data.organisasi_ids = window._penugasanAktif ? Array.from((window._penugasanMap || new Map()).keys()) : [];
+
         if (editingId && !data.password) delete data.password;
-        
-        // Bersihkan data yang disembunyikan
-        const role = data.role || '';
-        if (!role.includes('Kab/Kota') && !role.includes('Kwarcab') && !role.includes('Pengcab')) delete data.kab_kota_id;
-        if (!role.includes('Koni') && !role.includes('Kormi') && !role.includes('NPCI') && !role.includes('Dispora') && !role.includes('Inorga') && !role.includes('Cabor') && !role.includes('Pengprov') && !role.includes('Pengcab')) delete data.jenis_id;
-        
-        // Hapus cabor jika jenis sistem bukan Prestasi (1) atau Masyarakat (2)
-        if (data.jenis_id != 1 && data.jenis_id != 2) delete data.cabor_id;
+
+        // Ketiga dimensi cakupan selalu dikirim. String kosong dinormalkan
+        // menjadi NULL oleh backend, dan dimensi yang tidak dipakai role
+        // dikosongkan di sana juga — bukan ditebak dari potongan nama role
+        // seperti sebelumnya, yang membuat Admin Bidang Provinsi tidak pernah
+        // dapat diberi domain.
+        ['jenis_id', 'kab_kota_id', 'cabor_id'].forEach(k => {
+            if (!(k in data)) data[k] = '';
+        });
 
         const api = '/api/v1/users';
         const url = editingId ? `${api}/${editingId}` : api;
-        
+
         const r = await fetch(url, {
             method: editingId ? 'PUT' : 'POST',
             headers: {'X-CSRF-TOKEN': csrfToken, 'Content-Type': 'application/json', 'Accept': 'application/json'},
@@ -2610,8 +3342,17 @@ async function submitMultiTabForm() {
             toast('success', editingId ? 'User diperbarui' : 'User berhasil ditambahkan');
             reloadTable();
         } else {
-            const e = await r.json();
-            Swal.fire({icon: 'error',title: 'Gagal Menyimpan',html: e.errors ? Object.values(e.errors).flat().join('<br>') : (e.message || 'Gagal menyimpan')});
+            const e = await r.json().catch(() => ({}));
+            // Pesan ditempelkan pada field yang bermasalah; dialog hanya dipakai
+            // bila galatnya tidak menunjuk field mana pun.
+            const adaField = tampilkanGalatField(e.errors);
+            if (!adaField) {
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Gagal Menyimpan',
+                    html: e.errors ? Object.values(e.errors).flat().join('<br>') : (e.message || 'Gagal menyimpan')
+                });
+            }
         }
     } else if (pageSlug === 'operators') {
         const data = Object.fromEntries(new FormData(formEl));
@@ -2646,6 +3387,51 @@ async function submitMultiTabForm() {
 }
 
 // ═══ VIEW ROW (read-only detail) ═════════════════════════
+/**
+ * Detail katalog prasarana: informasi umum venue dengan kolom yang sama
+ * dengan detail publik (tanpa narahubung/telepon/dokumen internal). Dipakai
+ * untuk baris di luar cakupan kelola akun; tidak ada tombol tulis di sini.
+ */
+async function bukaDetailKatalogPrasarana(id) {
+    let d;
+    try {
+        const r = await fetch(`/api/v1/prasarana/katalog/${id}`, {headers:{'Accept':'application/json'}});
+        if (!r.ok) throw new Error();
+        d = await r.json();
+    } catch (e) { toast('error', 'Detail prasarana gagal dimuat'); return; }
+
+    const baris = (label, nilai) => (nilai === null || nilai === undefined || nilai === '') ? ''
+        : `<tr><th class="text-muted fw-normal small pe-3" style="width:38%">${escHtml(label)}</th><td>${escHtml(String(nilai))}</td></tr>`;
+    const cabor = (d.cabors||[]).map(c => `<span class="badge bg-success bg-opacity-10 text-success me-1 mb-1">${escHtml(c.nama)}</span>`).join('') || '<span class="text-muted">-</span>';
+    const fasilitas = (d.fasilitas||[]).length
+        ? `<ul class="small mb-0 ps-3">${d.fasilitas.map(f => `<li>${escHtml(f.nama)}${f.jumlah ? ' (' + escHtml(String(f.jumlah)) + ')' : ''}${f.kondisi ? ' — ' + escHtml(f.kondisi) : ''}</li>`).join('')}</ul>`
+        : '<span class="text-muted small">Belum ada data fasilitas</span>';
+    const foto = (d.fotos||[]).slice(0, 6).map(f => `<img src="${escAttr(f.url)}" alt="${escAttr(f.deskripsi || d.nama)}" class="rounded border me-1 mb-1" style="width:96px;height:72px;object-fit:cover" loading="lazy">`).join('');
+    const peta = (d.latitude !== null && d.longitude !== null)
+        ? `<a class="small" href="https://www.openstreetmap.org/?mlat=${encodeURIComponent(d.latitude)}&mlon=${encodeURIComponent(d.longitude)}#map=16/${encodeURIComponent(d.latitude)}/${encodeURIComponent(d.longitude)}" target="_blank" rel="noopener"><i class="bi bi-geo-alt me-1"></i>Lihat di peta</a>` : '';
+
+    Swal.fire({
+        title: escHtml(d.nama),
+        width: 720,
+        showCloseButton: true,
+        confirmButtonText: 'Tutup',
+        html: `
+            <div class="text-start">
+                <div class="alert alert-light border small py-2"><i class="bi bi-eye me-1"></i>Katalog baca saja — informasi umum venue.
+                    ${d.dapat_dikelola ? '' : 'Prasarana ini berada di luar cakupan kelola akun Anda.'}</div>
+                ${foto ? `<div class="mb-2">${foto}</div>` : ''}
+                <table class="table table-sm mb-2"><tbody>
+                    ${baris('Lokasi', d.lokasi)}${baris('Bidang', d.bidang)}${baris('Kategori', d.kategori)}
+                    ${baris('Standar', d.standar)}${baris('Pengelola', d.pengelola)}${baris('Kapasitas', d.kapasitas)}
+                    ${baris('Alamat', d.alamat)}${baris('Keterangan', d.keterangan)}
+                </tbody></table>
+                <div class="mb-2"><div class="small text-muted mb-1">Cabang olahraga terkait</div>${cabor}</div>
+                <div class="mb-2"><div class="small text-muted mb-1">Fasilitas</div>${fasilitas}</div>
+                ${peta}
+            </div>`
+    });
+}
+
 async function viewRow(id) {
     const cfg = PAGES[pageSlug];
     try {
@@ -2839,19 +3625,24 @@ function openExportModal() {
     // Build export filter fields from page's filter config
     if (cfg.filters && cfg.filters.length) {
         cfg.filters.forEach(f => {
+            // Dimensi yang terkunci cakupan akun hanya menawarkan nilai akun;
+            // ekspor tetap disaring backend walau kunci ini dilewati.
+            const nilaiKunci = kunciCakupan(f.name);
+            const terkunci = nilaiKunci !== null && nilaiKunci !== undefined;
             let options = '';
             if (f.options) {
                 options = f.options.map(o => `<option value="${o.v}">${o.l}</option>`).join('');
             } else if (f.cache && window[f.cache]) {
-                options = window[f.cache].map(item =>
-                    `<option value="${item[f.optionKey||'id']}">${item[f.optionLabel||'nama']}</option>`
-                ).join('');
+                options = window[f.cache]
+                    .filter(item => !terkunci || String(item[f.optionKey||'id']) === String(nilaiKunci))
+                    .map(item => `<option value="${item[f.optionKey||'id']}" ${terkunci?'selected':''}>${item[f.optionLabel||'nama']}</option>`)
+                    .join('');
             }
             container.insertAdjacentHTML('beforeend', `
                 <div class="col-md-6">
                     <label class="form-label small fw-semibold">${f.label}</label>
-                    <select class="form-select form-select-sm" id="export_${f.name}">
-                        <option value="">— Semua —</option>${options}
+                    <select class="form-select form-select-sm" id="export_${f.name}" ${terkunci?'disabled title="Dikunci sesuai cakupan akun Anda"':''}>
+                        ${terkunci?'':'<option value="">— Semua —</option>'}${options}
                     </select>
                 </div>`);
         });
@@ -3252,10 +4043,17 @@ async function buildOrganisasiTabs(data) {
                 </div>
                 <div class="col-md-6">
                     <label class="form-label fw-semibold">Jenis Organisasi <span class="text-danger">*</span></label>
-                    <select class="form-select" name="jenis_id" required ${isReadOnly?'disabled':''}>
+                    <select class="form-select" name="jenis_id" id="orgJenis" required onchange="segarkanCaborOrganisasi()" ${isReadOnly?'disabled':''}>
                         <option value="">— Pilih Jenis —</option>
                         ${jenisOpts}
                     </select>
+                </div>
+                <div class="col-md-6" id="wrapOrgCabor" style="display:none">
+                    <label class="form-label fw-semibold">Cabang Olahraga <small class="text-muted">(opsional)</small></label>
+                    <select class="form-select" name="cabor_id" id="orgCabor" ${isReadOnly?'disabled':''}>
+                        <option value="">— Tanpa cabor —</option>
+                    </select>
+                    <div class="form-text">Hanya untuk organisasi Olahraga Prestasi dan Olahraga Masyarakat.</div>
                 </div>
                 <div class="col-md-6">
                     <label class="form-label fw-semibold">Skala Organisasi</label>
@@ -3296,6 +4094,9 @@ async function buildOrganisasiTabs(data) {
             </div>
         </div>
     </div>`;
+
+    window._orgCaborAwal = data?.cabor_id ?? '';
+    segarkanCaborOrganisasi();
 
     // Tab 1: Info Tambahan
     document.getElementById('tabSection_1').innerHTML = `
@@ -3344,6 +4145,45 @@ async function buildOrganisasiTabs(data) {
     </div>
     <div id="mapContainer" style="height:400px; width:100%; border-radius:8px; z-index:1;"></div>
     `;
+}
+
+/**
+ * Pilihan cabor organisasi mengikuti domainnya.
+ *
+ * Hanya Olahraga Prestasi dan Olahraga Masyarakat yang memakai cabor. Bila
+ * domain diganti ke domain lain, cabor yang sebelumnya terpasang dilepas
+ * disertai pemberitahuan — tidak ditinggalkan diam-diam — dan backend tetap
+ * menolak kombinasi domain–cabor yang tidak sah.
+ */
+function segarkanCaborOrganisasi() {
+    const jenisEl = document.getElementById('orgJenis');
+    const caborEl = document.getElementById('orgCabor');
+    const wrap = document.getElementById('wrapOrgCabor');
+    if (!jenisEl || !caborEl || !wrap) return;
+
+    const jenisId = parseInt(jenisEl.value);
+    const tipe = jenisId===1?'olahraga_prestasi':jenisId===2?'olahraga_masyarakat':null;
+    const nilai = caborEl.value || String(window._orgCaborAwal ?? '');
+
+    document.querySelector('[data-cabor-dilepas]')?.remove();
+
+    if (!tipe) {
+        caborEl.innerHTML = '<option value="">— Tanpa cabor —</option>';
+        caborEl.value = '';
+        wrap.style.display = 'none';
+        if (nilai && jenisEl.value) {
+            window._orgCaborAwal = '';
+            jenisEl.closest('.col-md-6')?.insertAdjacentHTML('beforeend',
+                '<div class="form-text text-warning cabor-dilepas" data-cabor-dilepas>Cabor sebelumnya dilepas karena domain ini tidak memakai cabang olahraga.</div>');
+        }
+        return;
+    }
+
+    wrap.style.display = '';
+    let daftar = (_caborCache||[]).filter(c => c.tipe === tipe);
+    if (userCaborId !== null) daftar = daftar.filter(c => c.id == userCaborId);
+    caborEl.innerHTML = (userCaborId !== null ? '' : '<option value="">— Tanpa cabor —</option>')
+        + daftar.map(c => `<option value="${c.id}" ${(String(c.id)===String(nilai) || userCaborId!==null)?'selected':''}>${escHtml(c.nama)}</option>`).join('');
 }
 
 function previewOrganisasiLogo(input) {
@@ -3757,13 +4597,15 @@ async function buildEventReportView(data) {
     ` : ''}
 
     <!-- CTA KELOLA PESERTA -->
-    <div class="card border-0 shadow-sm bg-success bg-gradient text-white">
+    <div class="card border-0 shadow-sm ${data.dapat_dikelola === false ? 'bg-secondary' : 'bg-success'} bg-gradient text-white">
         <div class="card-body p-4 text-center">
             <i class="bi bi-people-fill fs-1 d-block mb-2 text-white-50"></i>
             <h4 class="fw-bold mb-2">${mode.judul_peserta}</h4>
-            <p class="mb-3 text-white-50">${ctaKeterangan}</p>
-            <a href="/admin/events/${data.id}/peserta" class="btn btn-light btn-lg fw-bold text-success rounded-pill px-5 shadow-sm">
-                <i class="bi bi-box-arrow-up-right me-2"></i>Buka Halaman Peserta
+            <p class="mb-3 text-white-50">${data.dapat_dikelola === false
+                ? 'Anda dapat melihat daftar peserta kegiatan ini dalam mode baca saja. Pengelolaan peserta, nomor/kategori, dan hasil dilakukan pembuat event atau SuperAdmin.'
+                : ctaKeterangan}</p>
+            <a href="/admin/events/${data.id}/peserta" class="btn btn-light btn-lg fw-bold ${data.dapat_dikelola === false ? 'text-secondary' : 'text-success'} rounded-pill px-5 shadow-sm">
+                <i class="bi bi-box-arrow-up-right me-2"></i>${data.dapat_dikelola === false ? 'Lihat Peserta (baca saja)' : 'Buka Halaman Peserta'}
             </a>
         </div>
     </div>
@@ -3823,6 +4665,10 @@ async function buildOrganisasiReportView(data) {
                         <li class="mb-3">
                             <div class="text-muted small text-uppercase fw-semibold mb-1">Domain Sistem</div>
                             <div class="fw-medium text-dark"><i class="bi bi-diagram-3 me-2 text-primary"></i>${data.jenis?.nama || '-'}</div>
+                        </li>
+                        <li class="mb-3">
+                            <div class="text-muted small text-uppercase fw-semibold mb-1">Cabang Olahraga</div>
+                            <div class="fw-medium text-dark"><i class="bi bi-trophy me-2 text-primary"></i>${data.cabor?.nama ? escHtml(data.cabor.nama) : '—'}</div>
                         </li>
                         <li class="mb-3">
                             <div class="text-muted small text-uppercase fw-semibold mb-1">Skala Organisasi</div>

@@ -401,8 +401,21 @@ document.addEventListener('DOMContentLoaded', function() {
                     <div class="col-md-3 col-6"><a href="/admin/events" class="text-decoration-none"><div class="card glass-card stat-card-inner stat-card-info h-100 transition-hover"><div class="card-body p-3 d-flex align-items-center gap-3"><div class="bg-info bg-opacity-10 text-info p-3 rounded-circle"><i class="bi bi-calendar-event-fill fs-4"></i></div><div><h6 class="text-muted small fw-bold mb-1">Total Event</h6><h3 class="fw-bold mb-0 text-dark">${d.total_event.toLocaleString()}</h3></div></div></div></a></div>
                     <div class="col-md-3 col-6"><a href="/admin/prasarana" class="text-decoration-none"><div class="card glass-card stat-card-inner stat-card-warning h-100 transition-hover"><div class="card-body p-3 d-flex align-items-center gap-3"><div class="bg-warning bg-opacity-10 text-warning p-3 rounded-circle"><i class="bi bi-geo-alt-fill fs-4"></i></div><div><h6 class="text-muted small fw-bold mb-1">Prasarana</h6><h3 class="fw-bold mb-0 text-dark">${d.total_prasarana.toLocaleString()}</h3></div></div></div></a></div>
                     <div class="col-md-3 col-6"><a href="/admin/organisasi" class="text-decoration-none"><div class="card glass-card stat-card-inner stat-card-success h-100 transition-hover"><div class="card-body p-3 d-flex align-items-center gap-3"><div class="bg-success bg-opacity-10 text-success p-3 rounded-circle"><i class="bi bi-building fs-4"></i></div><div><h6 class="text-muted small fw-bold mb-1">Organisasi</h6><h3 class="fw-bold mb-0 text-dark">${d.total_organisasi.toLocaleString()}</h3></div></div></div></a></div>
-                `;
+                ` + kartuPeranEksekutif(d.kartu || []);
             });
+    }
+
+    // Kartu per peran (orang unik) dari server. Kartu tanpa tautan adalah
+    // angka agregat saja, misalnya kartu umum lintas cabor bagi akun bercabor.
+    function kartuPeranEksekutif(kartu) {
+        const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        return kartu
+            .filter(k => k.kunci !== 'total' && k.kunci !== 'organisasi')
+            .map(k => {
+                const nilai = k.nilai === null ? '—' : Number(k.nilai).toLocaleString();
+                const isi = `<div class="card glass-card stat-card-inner h-100"><div class="card-body p-3 d-flex align-items-center gap-3"><div class="p-3 rounded-circle" style="background:${esc(k.latar)};color:${esc(k.warna)}"><i class="bi ${esc(k.ikon)} fs-5"></i></div><div><h6 class="text-muted small fw-bold mb-1">${esc(k.label)}</h6><h4 class="fw-bold mb-0 text-dark">${nilai}</h4>${k.catatan ? `<div class="text-muted" style="font-size:.7rem">${esc(k.catatan)}</div>` : ''}</div></div></div>`;
+                return `<div class="col-md-3 col-6">${k.link ? `<a href="${esc(k.link)}" class="text-decoration-none">${isi}</a>` : isi}</div>`;
+            }).join('');
     }
 
     window.showAtletRiwayat = function(orang_id) {

@@ -11,12 +11,21 @@
         p { line-height: 1.6; margin-bottom: 20px; color: #4b5563; }
         .btn-logout { background-color: #374151; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; font-size: 16px; }
         .btn-logout:hover { background-color: #1f2937; }
+        .alasan { text-align: left; margin: 0 0 20px; padding: 16px 16px 16px 34px; background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; color: #7f1d1d; line-height: 1.6; }
     </style>
 </head>
 <body>
     <div class="container">
         <h2>Akses Ditolak (403)</h2>
         <p class="text-muted">Akun Anda belum memiliki konfigurasi Cabang Olahraga atau Wilayah yang spesifik. Akses ini diwajibkan untuk peran Anda.</p>
+        @if (!empty($kekurangan))
+            <ul class="alasan">
+                @foreach ($kekurangan as $k)
+                    <li>{{ $k['pesan'] }}</li>
+                @endforeach
+            </ul>
+        @endif
+
         <p class="text-muted mb-4">Silakan hubungi SuperAdmin atau Admin terkait untuk melengkapi konfigurasi domain akun Anda.</p>
         
         <form action="{{ route('admin.logout') }}" method="POST">

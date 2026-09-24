@@ -94,31 +94,35 @@
                         
                         <div class="col-12 mt-4">
                             <h6 class="fw-bold border-bottom pb-2 text-primary"><i class="bi bi-people me-2"></i>Susunan Pengurus Inti</h6>
-                            <p class="text-muted small">Cari nama pengurus (Orang) dengan mengetik namanya pada kolom di bawah.</p>
+                            <p class="text-muted small mb-1">Ketik nama pengurus. Bila orangnya sudah terdaftar di Data Orang, pilih dari saran yang muncul agar barisnya <strong>tertaut</strong>. Bila belum terdaftar, cukup ketik namanya — nama yang diketik tidak membuat record Data Orang baru.</p>
+                            <p class="text-muted small">Saran pencarian hanya memuat orang yang berada dalam cakupan akses akun Anda.</p>
                         </div>
 
                         <!-- Autocomplete KSB -->
                         <div class="col-md-4">
                             <label class="form-label fw-semibold">Ketua</label>
                             <div class="position-relative">
-                                <input type="text" class="form-control autocomplete-input" id="search_ketua" placeholder="Ketik nama...">
+                                <input type="text" class="form-control autocomplete-input" id="search_ketua" placeholder="Ketik nama..." autocomplete="off">
                                 <input type="hidden" id="ketua_id">
+                                <div class="form-text tautan-status" id="status_ketua">Nama diketik manual (tidak tertaut).</div>
                                 <div class="autocomplete-results" id="res_ketua" style="display:none; position:absolute; z-index:1050; width:100%; max-height:200px; overflow-y:auto; background:#fff; border:1px solid #ddd; border-radius:4px; box-shadow:0 2px 4px rgba(0,0,0,0.1);"></div>
                             </div>
                         </div>
                         <div class="col-md-4">
                             <label class="form-label fw-semibold">Sekretaris</label>
                             <div class="position-relative">
-                                <input type="text" class="form-control autocomplete-input" id="search_sekretaris" placeholder="Ketik nama...">
+                                <input type="text" class="form-control autocomplete-input" id="search_sekretaris" placeholder="Ketik nama..." autocomplete="off">
                                 <input type="hidden" id="sekretaris_id">
+                                <div class="form-text tautan-status" id="status_sekretaris">Nama diketik manual (tidak tertaut).</div>
                                 <div class="autocomplete-results" id="res_sekretaris" style="display:none; position:absolute; z-index:1050; width:100%; max-height:200px; overflow-y:auto; background:#fff; border:1px solid #ddd; border-radius:4px; box-shadow:0 2px 4px rgba(0,0,0,0.1);"></div>
                             </div>
                         </div>
                         <div class="col-md-4">
                             <label class="form-label fw-semibold">Bendahara</label>
                             <div class="position-relative">
-                                <input type="text" class="form-control autocomplete-input" id="search_bendahara" placeholder="Ketik nama...">
+                                <input type="text" class="form-control autocomplete-input" id="search_bendahara" placeholder="Ketik nama..." autocomplete="off">
                                 <input type="hidden" id="bendahara_id">
+                                <div class="form-text tautan-status" id="status_bendahara">Nama diketik manual (tidak tertaut).</div>
                                 <div class="autocomplete-results" id="res_bendahara" style="display:none; position:absolute; z-index:1050; width:100%; max-height:200px; overflow-y:auto; background:#fff; border:1px solid #ddd; border-radius:4px; box-shadow:0 2px 4px rgba(0,0,0,0.1);"></div>
                             </div>
                         </div>
@@ -166,6 +170,36 @@ $(document).ready(function() {
     setupAutocomplete('bendahara');
 });
 
+// Satu jabatan dapat berisi orang yang tertaut ke Data Orang atau sekadar
+// nama yang diketik. Keduanya sah; bedanya ditandai lencana, bukan disembunyikan.
+function renderJabatan(v) {
+    if (!v) return '-';
+    const nama = escapeHtml(v.nama || '-');
+    if (v.tertaut) {
+        return `<strong>${nama}</strong><br><small class="text-muted"><i class="bi bi-link-45deg"></i> ${escapeHtml(v.sportif_id || '-')}</small>`;
+    }
+    return `<strong>${nama}</strong><br><small class="text-muted">Nama manual</small>`;
+}
+
+function escapeHtml(t) {
+    return String(t).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function setStatusTautan(role, tertaut, sportifId) {
+    const el = document.getElementById(`status_${role}`);
+    if (!el) return;
+    if (tertaut) {
+        el.innerHTML = `<span class="text-success"><i class="bi bi-link-45deg"></i> Tertaut ke Data Orang (${escapeHtml(sportifId || '-')})</span> · <a href="#" onclick="lepasTautan('${role}');return false;">lepas tautan</a>`;
+    } else {
+        el.innerHTML = 'Nama diketik manual (tidak tertaut).';
+    }
+}
+
+function lepasTautan(role) {
+    document.getElementById(`${role}_id`).value = '';
+    setStatusTautan(role, false);
+}
+
 function dtOptions(dateStr) {
     if(!dateStr) return '-';
     return new Date(dateStr).toLocaleDateString('id-ID', {day:'numeric', month:'short', year:'numeric'});
@@ -179,9 +213,9 @@ function loadTable() {
         columns: [
             { data: null, render: (d,t,r,m) => m.row+1, width: '40px' },
             { data: null, render: r => `<strong>${r.sk_kepengurusan}</strong><br><small class="text-muted">${dtOptions(r.tgl_awal)} s/d ${dtOptions(r.tgl_akhir)}</small>` },
-            { data: 'ketua', render: v => v ? `<strong>${v.nama}</strong><br><small class="text-muted">${v.nik||'-'}</small>` : '-' },
-            { data: 'sekretaris', render: v => v ? `<strong>${v.nama}</strong><br><small class="text-muted">${v.nik||'-'}</small>` : '-' },
-            { data: 'bendahara', render: v => v ? `<strong>${v.nama}</strong><br><small class="text-muted">${v.nik||'-'}</small>` : '-' },
+            { data: 'ketua', render: renderJabatan },
+            { data: 'sekretaris', render: renderJabatan },
+            { data: 'bendahara', render: renderJabatan },
             { data: 'jumlah_anggota', render: v => v ? `${v} Orang` : '-' },
             { data: null, className: 'text-end', orderable: false, render: r => {
                 if (IS_READONLY) return '-';
@@ -201,6 +235,8 @@ function openPengurusModal() {
     document.getElementById('riwayatId').value = '';
     ['ketua','sekretaris','bendahara'].forEach(role => {
         document.getElementById(`${role}_id`).value = '';
+        document.getElementById(`search_${role}`).value = '';
+        setStatusTautan(role, false);
     });
     _modal.show();
 }
@@ -213,16 +249,13 @@ function editPengurus(dataStr) {
     document.getElementById('tgl_akhir').value = r.tgl_akhir ? r.tgl_akhir.substring(0,10) : '';
     document.getElementById('jumlah_anggota').value = r.jumlah_anggota || '';
     
-    // Set Autocomplete
+    // Nama selalu ditampilkan apa adanya; tautan ke Data Orang hanya menambah
+    // penanda, bukan mengubah isinya.
     ['ketua', 'sekretaris', 'bendahara'].forEach(role => {
         const d = r[role];
-        if (d) {
-            document.getElementById(`${role}_id`).value = d.id;
-            document.getElementById(`search_${role}`).value = `${d.nama} (${d.nik||'-'})`;
-        } else {
-            document.getElementById(`${role}_id`).value = '';
-            document.getElementById(`search_${role}`).value = '';
-        }
+        document.getElementById(`${role}_id`).value = d && d.tertaut ? d.orang_id : '';
+        document.getElementById(`search_${role}`).value = d ? d.nama : '';
+        setStatusTautan(role, !!(d && d.tertaut), d ? d.sportif_id : null);
     });
 
     _modal.show();
@@ -242,6 +275,11 @@ async function savePengurus(e) {
         ketua_id: document.getElementById('ketua_id').value || null,
         sekretaris_id: document.getElementById('sekretaris_id').value || null,
         bendahara_id: document.getElementById('bendahara_id').value || null,
+        // Nama tetap dikirim; server mengabaikannya bila barisnya tertaut ke
+        // Data Orang, sehingga nama tidak pernah berbeda dari sumbernya.
+        ketua_nama: document.getElementById('search_ketua').value.trim() || null,
+        sekretaris_nama: document.getElementById('search_sekretaris').value.trim() || null,
+        bendahara_nama: document.getElementById('search_bendahara').value.trim() || null,
     };
 
     try {
@@ -249,13 +287,22 @@ async function savePengurus(e) {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
+                // Tanpa Accept JSON, galat validasi kembali sebagai pengalihan
+                // HTML dan fetch menganggapnya berhasil.
+                'Accept': 'application/json',
                 'X-CSRF-TOKEN': '{{ csrf_token() }}'
             },
             body: JSON.stringify(payload)
         });
         
-        if (!res.ok) throw new Error(await res.text());
-        
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            const pesan = err.errors
+                ? Object.values(err.errors).flat().join('\n')
+                : (err.message || 'Gagal menyimpan data kepengurusan.');
+            throw new Error(pesan);
+        }
+
         Swal.fire({icon: 'success', title: 'Tersimpan', showConfirmButton: false, timer: 1500});
         _modal.hide();
         loadTable();
@@ -276,7 +323,7 @@ async function deletePengurus(id) {
     try {
         const res = await fetch(`/admin/organisasi/${ORG_ID}/pengurus/${id}`, {
             method: 'DELETE',
-            headers: {'X-CSRF-TOKEN': '{{ csrf_token() }}'}
+            headers: {'X-CSRF-TOKEN': '{{ csrf_token() }}', 'Accept': 'application/json'}
         });
         if (!res.ok) throw new Error('Gagal menghapus');
         loadTable();
@@ -294,7 +341,9 @@ function setupAutocomplete(roleName) {
 
     input.addEventListener('input', (e) => {
         clearTimeout(timeout);
-        hiddenId.value = ''; // Reset ID if user types
+        // Mengetik berarti nama manual sampai sebuah saran dipilih.
+        hiddenId.value = '';
+        setStatusTautan(roleName, false);
         const val = e.target.value.trim();
         if (val.length < 2) { results.style.display = 'none'; return; }
         
@@ -306,10 +355,12 @@ function setupAutocomplete(roleName) {
                 if (data.length === 0) {
                     results.innerHTML = '<div class="p-2 text-muted small">Tidak ditemukan</div>';
                 } else {
+                    // NIK tidak ditampilkan di sini: untuk membedakan orang
+                    // yang bernama sama, sportif_id dan domisili sudah cukup.
                     results.innerHTML = data.map(o => `
-                        <div class="autocomplete-item" onclick="select${roleName}(${o.id}, '${o.nama}', '${o.nik||''}')">
-                            <div class="fw-bold text-dark">${o.nama}</div>
-                            <small class="text-muted">${o.nik||'-'} | ${o.kab_kota?.name||'-'}</small>
+                        <div class="autocomplete-item" onclick="select${roleName}(${o.id}, ${JSON.stringify(o.nama)}, ${JSON.stringify(o.sportif_id||'')})">
+                            <div class="fw-bold text-dark">${escapeHtml(o.nama)}</div>
+                            <small class="text-muted">${escapeHtml(o.sportif_id||'-')} | ${escapeHtml(o.domisili?.name||'-')}</small>
                         </div>
                     `).join('');
                 }
@@ -321,10 +372,11 @@ function setupAutocomplete(roleName) {
 
 // Global functions for autocomplete onClick
 ['ketua', 'sekretaris', 'bendahara'].forEach(role => {
-    window[`select${role}`] = function(id, nama, nik) {
+    window[`select${role}`] = function(id, nama, sportifId) {
         document.getElementById(`${role}_id`).value = id;
-        document.getElementById(`search_${role}`).value = `${nama} (${nik})`;
+        document.getElementById(`search_${role}`).value = nama;
         document.getElementById(`res_${role}`).style.display = 'none';
+        setStatusTautan(role, true, sportifId);
     }
 });
 

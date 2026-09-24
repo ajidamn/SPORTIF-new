@@ -32,7 +32,7 @@
                 <div class="card-header bg-white border-bottom py-3 d-flex justify-content-between align-items-center">
                     <h5 class="mb-0 fw-bold text-dark"><i class="bi bi-people-fill me-2 text-primary"></i>{{ $mode->judulDaftar() }}</h5>
                     <div class="d-flex gap-2 flex-wrap">
-                        @if(!$isReadOnly)
+                        @if($bolehKelola)
                         {{-- Menggantikan tombol Import. Endpoint impor berkas tetap nonaktif;
                              peserta di sini dipilih dari Data Orang yang sudah terdaftar. --}}
                         <button class="btn btn-success btn-sm px-3 rounded-pill shadow-sm" onclick="openMassalModal()">
@@ -42,7 +42,7 @@
                         <button class="btn btn-outline-secondary btn-sm px-3 rounded-pill shadow-sm" onclick="exportExcel()">
                             <i class="bi bi-file-earmark-arrow-down me-1"></i>Export
                         </button>
-                        @if(!$isReadOnly)
+                        @if($bolehKelola)
                         <button class="btn btn-primary btn-sm px-3 rounded-pill shadow-sm" onclick="openPesertaModal()">
                             <i class="bi bi-plus-lg me-1"></i>Tambah Peserta
                         </button>
@@ -50,6 +50,16 @@
                     </div>
                 </div>
                 <div class="card-body p-0">
+                    @unless($bolehKelola)
+                    {{-- Melihat event tidak sama dengan mengelolanya. Backend
+                         menolak penulisan langsung dengan aturan yang sama. --}}
+                    <div class="alert alert-secondary small mx-3 mt-3 mb-0" role="status" id="bannerBacaSaja">
+                        <i class="bi bi-eye me-1" aria-hidden="true"></i>
+                        <strong>Baca saja.</strong> Anda dapat melihat kegiatan ini, tetapi tidak berwenang menambah,
+                        mengubah, atau menghapus peserta, nomor/kategori, dan hasil. Pengelolaan dilakukan pembuat event
+                        atau SuperAdmin.
+                    </div>
+                    @endunless
                     <div class="table-responsive p-3">
                         <table id="pesertaTable" class="table table-hover align-middle w-100">
                             <thead class="table-light">
@@ -235,7 +245,7 @@
     </div>
 </div>
 
-@if(!$isReadOnly)
+@if($bolehKelola)
 <!-- Modal Tambah Peserta Massal -->
 {{-- Menggantikan modal Import Excel. Peserta dipilih dari Data Orang yang sudah
      terdaftar; tidak ada pembuatan orang baru dari teks nama, dan endpoint impor
@@ -368,8 +378,53 @@ let kontingenLama = null;
 //  - nama peserta: selalu ditampilkan bila datanya tersedia
 //  - edit/hapus riwayat: kewenangan atas peserta
 //  - ajukan koreksi: termasuk data lama yang kontingennya belum terisi
+// Hak kelola event dihitung server (App\Support\KewenanganEvent). Tanpanya
+// seluruh kontrol tulis disembunyikan; backend tetap menolak permintaan langsung.
+const BOLEH_KELOLA_EVENT = @json($bolehKelola);
+
 function bolehKelolaRiwayat(r) {
     return !!(r && r.dapat_dikelola);
+}
+
+/**
+ * Koreksi kontingen hasil aduan (Admin Dispora Provinsi). Hanya kontingen
+ * yang dikirim; server menolak bila ada field lain yang berubah.
+ */
+async function bukaKoreksiKontingen(id) {
+    const r = dt.row((idx, data) => data.id === id).data();
+    if (!r) return;
+    const pilihan = kabKotaCache.map(k => `<option value="${k.id}" ${Number(k.id) === Number(r.kab_kota_id) ? 'selected' : ''}>${lolosHtml(k.name)}</option>`).join('');
+    const wadah = document.createElement('div');
+    wadah.innerHTML = `
+        <div class="modal fade" tabindex="-1" id="koreksiKontingenModal">
+          <div class="modal-dialog modal-dialog-centered"><div class="modal-content">
+            <div class="modal-header"><h6 class="modal-title">Terapkan Koreksi Kontingen</h6>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button></div>
+            <div class="modal-body">
+              <p class="small text-muted mb-2">Peserta: <strong>${lolosHtml(r.peserta?.nama || '-')}</strong>. Hanya kontingen yang diubah; data lain tetap.</p>
+              <label class="form-label small" for="koreksiKontingenPilihan">Kontingen</label>
+              <select class="form-select" id="koreksiKontingenPilihan">${pilihan}</select>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-light" data-bs-dismiss="modal">Batal</button>
+              <button type="button" class="btn btn-primary" id="btnSimpanKoreksiKontingen">Simpan Koreksi</button>
+            </div>
+          </div></div>
+        </div>`;
+    document.body.appendChild(wadah);
+    const el = wadah.querySelector('.modal');
+    const modal = new bootstrap.Modal(el);
+    el.addEventListener('hidden.bs.modal', () => wadah.remove());
+    wadah.querySelector('#btnSimpanKoreksiKontingen').addEventListener('click', async () => {
+        const res = await fetch(`/api/v1/riwayat-event/${id}`, {
+            method: 'PUT',
+            headers: {'Content-Type':'application/json','Accept':'application/json','X-CSRF-TOKEN':csrfToken},
+            body: JSON.stringify({ kab_kota_id: Number(wadah.querySelector('#koreksiKontingenPilihan').value) })
+        });
+        if (res.ok) { modal.hide(); dt.ajax.reload(null, false); }
+        else { let pesan = 'Gagal menyimpan koreksi'; try { pesan = (await res.json()).message || pesan; } catch (e) {} alert(pesan); }
+    });
+    modal.show();
 }
 
 function bolehAjukanKoreksi(r) {
@@ -456,14 +511,17 @@ document.addEventListener('DOMContentLoaded', async () => {
                 return '<span class="text-muted">-</span>';
             }}] : (MODE.adalah_kompetisi ? [{ data:'prestasi', defaultContent:'<span class="text-muted">-</span>' }] : [])),
             { data:null, orderable:false, className:'text-end', render:(d,t,r)=>`
-                ${(!@json($isReadOnly) && bolehKelolaRiwayat(r)) ? `
+                ${(BOLEH_KELOLA_EVENT && bolehKelolaRiwayat(r)) ? `
                 <button class="btn btn-sm btn-outline-primary" onclick="editPeserta(${r.id})" title="Edit"><i class="bi bi-pencil"></i></button>
                 <button class="btn btn-sm btn-outline-danger" onclick="deletePeserta(${r.id})" title="Hapus"><i class="bi bi-trash"></i></button>
+                ` : ''}
+                ${(!@json($isReadOnly) && r.dapat_dikoreksi_kontingen) ? `
+                <button class="btn btn-sm btn-outline-secondary" onclick="bukaKoreksiKontingen(${r.id})" title="Terapkan koreksi kontingen (hasil aduan)"><i class="bi bi-arrow-left-right"></i></button>
                 ` : ''}
                 ${(!@json($isReadOnly) && bolehAjukanKoreksi(r)) ? `
                 <a class="btn btn-sm btn-outline-warning" href="/admin/aduan?riwayat_event_id=${r.id}" title="Ajukan Koreksi Kontingen"><i class="bi bi-flag"></i></a>
                 ` : ''}
-                ${(@json($isReadOnly) || (!bolehKelolaRiwayat(r) && !bolehAjukanKoreksi(r))) ? `<span class="text-muted small" title="Tidak ada aksi yang tersedia untuk akun Anda">—</span>` : ''}
+                ${(@json($isReadOnly) || (!(BOLEH_KELOLA_EVENT && bolehKelolaRiwayat(r)) && !bolehAjukanKoreksi(r) && !r.dapat_dikoreksi_kontingen)) ? `<span class="text-muted small" title="Baca saja — tidak ada aksi yang tersedia untuk akun Anda"><i class="bi bi-eye"></i></span>` : ''}
             `}
         ],
         drawCallback: function() {

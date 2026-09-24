@@ -3,31 +3,61 @@
 
 @section('content')
 
-{{-- ══ STAT CARDS ══════════════════════════════════════════════ --}}
-<div class="row g-3 mb-4">
-    @php
-    $cards = [
-        ['label'=>'Total Insan Olahraga','value'=>$stats['total_orang'],'icon'=>'bi-people-fill','color'=>'#1a56db','bg'=>'#dbeafe','link'=>route('admin.orang')],
-        ['label'=>'Atlet','value'=>$stats['total_atlet'],'icon'=>'bi-lightning-fill','color'=>'#f59e0b','bg'=>'#fef3c7','link'=>route('admin.orang')],
-        ['label'=>'Pelatih','value'=>$stats['total_pelatih'],'icon'=>'bi-person-workspace','color'=>'#10b981','bg'=>'#d1fae5','link'=>route('admin.orang')],
-        ['label'=>'Wasit/Juri','value'=>$stats['total_wasit'],'icon'=>'bi-person-badge-fill','color'=>'#8b5cf6','bg'=>'#ede9fe','link'=>route('admin.orang')],
-        ['label'=>'Cabang Olahraga','value'=>$stats['total_cabor'],'icon'=>'bi-dribbble','color'=>'#06b6d4','bg'=>'#cffafe','link'=>route('admin.master.cabor')],
-        ['label'=>'Manajemen Event','value'=>$stats['total_event'],'icon'=>'bi-calendar-event-fill','color'=>'#ec4899','bg'=>'#fce7f3','link'=>route('admin.events')],
-        ['label'=>'Prasarana','value'=>$stats['total_prasarana'],'icon'=>'bi-geo-alt-fill','color'=>'#ef4444','bg'=>'#fee2e2','link'=>route('admin.prasarana')],
-        ['label'=>'Organisasi','value'=>$stats['total_organisasi'],'icon'=>'bi-building','color'=>'#64748b','bg'=>'#f1f5f9','link'=>route('admin.organisasi')],
-    ];
-    @endphp
+{{-- ══ PILIHAN BIDANG (akun yang menaungi lebih dari satu bidang) ═══════ --}}
+@if($bolehPilihBidang)
+<form method="GET" action="{{ route('admin.dashboard') }}" class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <label for="pilihBidang" class="small text-muted fw-semibold mb-0">
+        <i class="bi bi-funnel me-1" aria-hidden="true"></i>Bidang dasbor
+    </label>
+    <select id="pilihBidang" name="bidang" class="form-select form-select-sm" style="max-width:260px" onchange="this.form.submit()">
+        <option value="">Semua Bidang</option>
+        @foreach($daftarBidang as $b)
+            <option value="{{ $b->id }}" @selected($bidangTerpilih === $b->id)>{{ $b->nama }}</option>
+        @endforeach
+    </select>
+    <noscript><button type="submit" class="btn btn-sm btn-outline-primary">Terapkan</button></noscript>
+</form>
+@endif
 
-    @foreach($cards as $c)
+{{-- ══ STAT CARDS ══════════════════════════════════════════════ --}}
+{{-- Setiap kartu menghitung orang unik; satu orang dapat memegang beberapa
+     peran, jadi total bukan penjumlahan kartu. --}}
+<div class="row g-3 mb-2">
+    @foreach($kartu as $c)
+    <div class="col-xl-3 col-md-4 col-sm-6">
+        @if($c['link'])<a href="{{ $c['link'] }}" class="text-decoration-none">@endif
+            <div class="stat-card" @if($c['link']) style="transition:.2s;cursor:pointer" onmouseenter="this.style.transform='translateY(-3px)'" onmouseleave="this.style.transform=''" @endif>
+                <div class="d-flex align-items-center gap-3">
+                    <div class="stat-icon" style="background:{{ $c['latar'] }};color:{{ $c['warna'] }}">
+                        <i class="bi {{ $c['ikon'] }}" aria-hidden="true"></i>
+                    </div>
+                    <div>
+                        @if($c['nilai'] === null)
+                            <div class="stat-value" style="color:{{ $c['warna'] }}">—</div>
+                        @else
+                            <div class="stat-value counter" data-target="{{ $c['nilai'] }}" style="color:{{ $c['warna'] }}">0</div>
+                        @endif
+                        <div class="stat-label">{{ $c['label'] }}</div>
+                        @if($c['catatan'])
+                            <div class="text-muted" style="font-size:.7rem">{{ $c['catatan'] }}</div>
+                        @endif
+                    </div>
+                </div>
+            </div>
+        @if($c['link'])</a>@endif
+    </div>
+    @endforeach
+
+    @foreach($kartuPelengkap as $c)
     <div class="col-xl-3 col-md-4 col-sm-6">
         <a href="{{ $c['link'] }}" class="text-decoration-none">
             <div class="stat-card" style="transition:.2s;cursor:pointer" onmouseenter="this.style.transform='translateY(-3px)'" onmouseleave="this.style.transform=''">
                 <div class="d-flex align-items-center gap-3">
-                    <div class="stat-icon" style="background:{{ $c['bg'] }};color:{{ $c['color'] }}">
-                        <i class="bi {{ $c['icon'] }}"></i>
+                    <div class="stat-icon" style="background:{{ $c['latar'] }};color:{{ $c['warna'] }}">
+                        <i class="bi {{ $c['ikon'] }}" aria-hidden="true"></i>
                     </div>
                     <div>
-                        <div class="stat-value counter" data-target="{{ $c['value'] }}" style="color:{{ $c['color'] }}">0</div>
+                        <div class="stat-value counter" data-target="{{ $c['nilai'] }}" style="color:{{ $c['warna'] }}">0</div>
                         <div class="stat-label">{{ $c['label'] }}</div>
                     </div>
                 </div>
@@ -36,25 +66,34 @@
     </div>
     @endforeach
 </div>
+<p class="small text-muted mb-4">
+    <i class="bi bi-info-circle me-1" aria-hidden="true"></i>Angka menghitung orang unik sesuai cakupan akun Anda. Satu orang dapat memegang beberapa peran, sehingga total tidak sama dengan penjumlahan kartu.
+</p>
 
 {{-- ══ CHARTS ROW ══════════════════════════════════════════════ --}}
 <div class="row g-3 mb-4">
 
-    {{-- Top 10 Cabor by Atlet --}}
+    {{-- Top 10 Cabor by Atlet: hanya untuk akun yang menjangkau Olahraga
+         Prestasi dan tidak terikat satu cabor. --}}
+    @if($tampilTopCabor)
     <div class="col-lg-8">
         <div class="admin-card h-100">
             <div class="card-header">
                 <span><i class="bi bi-bar-chart-fill me-2 text-primary"></i>Top 10 Cabor — Jumlah Atlet</span>
-                <a href="{{ route('admin.master.cabor') }}" class="small text-primary text-decoration-none">Lihat Semua →</a>
             </div>
             <div class="card-body" style="height:280px;position:relative">
-                <canvas id="chartCabor"></canvas>
+                @if(count($topCabor))
+                    <canvas id="chartCabor" aria-label="Sepuluh cabor dengan atlet terbanyak"></canvas>
+                @else
+                    <div class="h-100 d-flex align-items-center justify-content-center text-muted small">Belum ada atlet Olahraga Prestasi dalam cakupan Anda.</div>
+                @endif
             </div>
         </div>
     </div>
+    @endif
 
     {{-- Gender Doughnut --}}
-    <div class="col-lg-4">
+    <div class="{{ $tampilTopCabor ? 'col-lg-4' : 'col-lg-5' }}">
         <div class="admin-card h-100">
             <div class="card-header">
                 <span><i class="bi bi-pie-chart-fill me-2 text-primary"></i>Distribusi Gender</span>
@@ -104,7 +143,7 @@
                     <div>
                         <div class="fw-medium small">{{ $j['nama'] }}</div>
                         <div class="progress mt-1" style="height:6px;width:200px;border-radius:4px">
-                            @php $pct = $stats['total_orang'] > 0 ? ($j['total'] / $stats['total_orang']) * 100 : 0; @endphp
+                            @php $pct = $totalOrang > 0 ? ($j['total'] / $totalOrang) * 100 : 0; @endphp
                             <div class="progress-bar bg-primary" style="width:{{ $pct }}%;border-radius:4px"></div>
                         </div>
                     </div>
@@ -186,7 +225,7 @@
         <div class="admin-card">
             <div class="card-header">
                 <span><i class="bi bi-megaphone-fill me-2 text-warning"></i>Pengumuman Aktif</span>
-                <a href="{{ route('admin.pengumuman') }}" class="small text-primary text-decoration-none">Kelola →</a>
+                @if($bolehKelolaPengumuman)<a href="{{ route('admin.pengumuman') }}" class="small text-primary text-decoration-none">Kelola →</a>@endif
             </div>
             <div class="card-body p-0">
                 @forelse($pengumuman as $p)
@@ -207,11 +246,13 @@
                 </div>
                 @endforelse
 
+                @if($bolehKelolaPengumuman)
                 <div class="p-3 border-top">
                     <a href="{{ route('admin.pengumuman') }}" class="btn btn-sm btn-outline-warning rounded-pill w-100">
                         <i class="bi bi-plus me-1"></i>Buat Pengumuman
                     </a>
                 </div>
+                @endif
             </div>
         </div>
     </div>

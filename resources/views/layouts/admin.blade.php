@@ -115,7 +115,9 @@
                 $canSeeEvent = !$isEksekutif || !$user->hasAnyRole(['Ketua Inorga Provinsi', 'Ketua Inorga Kab/Kota']);
                 $canSeeOrganisasi = !$isEksekutif || $user->hasAnyRole(['Kepala Dinas Provinsi', 'Kepala Dinas Kab/Kota', 'Kepala Bidang Olahraga Prestasi', 'Kepala Bidang Olahraga Masyarakat', 'Kepala Bidang Kepemudaan', 'Kepala Bidang Kepramukaan', 'Ketua Inorga Provinsi', 'Ketua Inorga Kab/Kota']);
                 
-                $canSeeDataMaster = $isSuperAdmin || $isAdminProv;
+                // Halaman Master dijaga route (403 untuk role lain); menu hanya
+                // mengikuti daftar yang sama supaya tidak ada tautan buntu.
+                $canSeeDataMaster = \App\Support\KewenanganModul::boleh($user, \App\Support\KewenanganModul::BUKA_MASTER);
                 $canSeeKonten     = $isSuperAdmin || $isAdminProv || $isAdminBidang;
                 $canSeeSistem     = $isSuperAdmin;
 
@@ -169,9 +171,11 @@
             <a href="{{ route('admin.sekolah') }}" class="nav-item {{ request()->routeIs('admin.sekolah') ? 'active' : '' }}">
                 <i class="bi bi-mortarboard-fill"></i><span>Data Sekolah</span>
             </a>
+            @if($canSeeDataMaster)
             <a href="{{ route('admin.master.jenis-ekstrakurikuler') }}" class="nav-item {{ request()->routeIs('admin.master.jenis-ekstrakurikuler') ? 'active' : '' }}">
                 <i class="bi bi-bookmarks-fill"></i><span>Jenis Ekskul</span>
             </a>
+            @endif
             @endif
             
             <a href="{{ route('admin.pengaturan') }}" class="nav-item {{ request()->routeIs('admin.pengaturan') ? 'active' : '' }}">
