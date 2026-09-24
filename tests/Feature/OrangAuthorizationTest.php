@@ -14,6 +14,7 @@ use Tests\TestCase;
 
 class OrangAuthorizationTest extends TestCase
 {
+    use \Tests\Feature\Concerns\MelengkapiCakupanUji;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -24,6 +25,8 @@ class OrangAuthorizationTest extends TestCase
 
     protected function createAdmin(string $role, array $attributes = []): User
     {
+        $attributes = $this->lengkapiCakupanAkun($role, $attributes);
+
         $user = User::factory()->create(array_merge([
             'is_active' => true,
             'google2fa_secret' => 'SECRET1234567890',
@@ -253,12 +256,18 @@ class OrangAuthorizationTest extends TestCase
             'domisili_id' => $kabB->id, // payload curang
         ]);
 
-        $response->assertStatus(201);
-        $orangId = $response->json('id');
+        // Wilayah di luar cakupan akun ditolak, bukan ditimpa diam-diam:
+        // permintaan yang mencoba menembus cakupan harus benar-benar gagal.
+        $response->assertStatus(403);
+        $this->assertDatabaseMissing('orang', ['nama' => 'Hacked Create Malang']);
 
-        // Walaupun berhasil dibuat, domisili_id harus di-override secara aman oleh sistem ke $kabA
-        $orang = Orang::find($orangId);
-        $this->assertEquals($kabA->id, $orang->domisili_id);
+        // Wilayah sendiri tetap dapat disimpan.
+        $sah = $this->actAs($adminSurabaya)->postJson('/api/v1/orang', [
+            'nama' => 'Warga Surabaya Sah',
+            'domisili_id' => $kabA->id,
+        ]);
+        $sah->assertStatus(201);
+        $this->assertEquals($kabA->id, Orang::find($sah->json('id'))->domisili_id);
     }
 
     public function test_admin_dispora_kab_kota_cannot_update_orang_to_other_kab_kota_via_payload()
@@ -277,9 +286,17 @@ class OrangAuthorizationTest extends TestCase
             'domisili_id' => $kabB->id, // payload curang
         ]);
 
-        $response->assertOk();
+        $response->assertStatus(403);
         $orang->refresh();
         $this->assertEquals($kabA->id, $orang->domisili_id);
+        $this->assertEquals('Asli Surabaya', $orang->nama);
+
+        // Perubahan yang tetap berada di wilayah akun harus tetap berhasil.
+        $this->actAs($adminSurabaya)->putJson("/api/v1/orang/{$orang->id}", [
+            'nama' => 'Asli Surabaya Diperbarui',
+            'domisili_id' => $kabA->id,
+        ])->assertOk();
+        $this->assertEquals('Asli Surabaya Diperbarui', $orang->refresh()->nama);
     }
     
     public function test_admin_pengprov_cannot_update_other_cabor_status()

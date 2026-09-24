@@ -21,6 +21,7 @@ use Tests\TestCase;
  */
 class ImportRiwayatDisabledTest extends TestCase
 {
+    use \Tests\Feature\Concerns\MelengkapiCakupanUji;
     use RefreshDatabase;
 
     protected const PESAN = 'Impor riwayat sementara belum tersedia. Silakan gunakan Tambah Peserta.';
@@ -33,6 +34,8 @@ class ImportRiwayatDisabledTest extends TestCase
 
     protected function createAdmin(string $role, array $attributes = []): User
     {
+        $attributes = $this->lengkapiCakupanAkun($role, $attributes);
+
         $user = User::factory()->create(array_merge([
             'is_active' => true,
             'google2fa_secret' => 'SECRET1234567890',
@@ -82,6 +85,7 @@ class ImportRiwayatDisabledTest extends TestCase
             'domisili_id' => $kabA->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($atletA);
 
         return compact('kabA', 'cabor', 'event', 'atletA');
     }

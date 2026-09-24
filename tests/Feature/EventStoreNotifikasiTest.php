@@ -21,6 +21,7 @@ use Tests\TestCase;
  */
 class EventStoreNotifikasiTest extends TestCase
 {
+    use \Tests\Feature\Concerns\MelengkapiCakupanUji;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -35,6 +36,8 @@ class EventStoreNotifikasiTest extends TestCase
 
     private function buatUser(string $role, array $atribut = []): User
     {
+        $atribut = $this->lengkapiCakupanAkun($role, $atribut);
+
         $user = User::factory()->create(array_merge([
             'email'            => 'uji.' . uniqid() . '@sportif.test',
             'is_active'        => true,

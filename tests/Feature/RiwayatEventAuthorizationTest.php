@@ -15,6 +15,7 @@ use Tests\TestCase;
 
 class RiwayatEventAuthorizationTest extends TestCase
 {
+    use \Tests\Feature\Concerns\MelengkapiCakupanUji;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -25,6 +26,8 @@ class RiwayatEventAuthorizationTest extends TestCase
 
     protected function createAdmin(string $role, array $attributes = []): User
     {
+        $attributes = $this->lengkapiCakupanAkun($role, $attributes);
+
         $user = User::factory()->create(array_merge([
             'is_active' => true,
             'google2fa_secret' => 'SECRET1234567890',
@@ -41,6 +44,34 @@ class RiwayatEventAuthorizationTest extends TestCase
             'mfa_verified_user_id' => $user->id,
             'auth_session_version' => $user->auth_session_version,
         ]);
+    }
+
+    /**
+     * Menjadikan akun sebagai pembuat (pengelola sah) event.
+     *
+     * Sejak keputusan UAT 24 September 2026, menulis keikutsertaan memerlukan
+     * hak kelola EVENT (pembuat yang masih memegang cakupannya, atau
+     * SuperAdmin) selain kewenangan atas orangnya. Tes yang tujuannya aturan
+     * lain (kontingen, perpindahan, kewenangan orang) memakai aktor yang
+     * memang mengelola event-nya.
+     */
+    protected function kelolaOleh(Event $event, User $user): Event
+    {
+        $event->forceFill(['created_by' => $user->id])->save();
+
+        return $event;
+    }
+
+    /**
+     * Aktor tes kontingen/perpindahan dijadikan pengelola event fixture
+     * (Surabaya dan Malang), supaya penolakan yang diuji benar-benar berasal
+     * dari aturan kontingen/perpindahan, bukan dari ketiadaan hak kelola event.
+     */
+    protected function kelolaEventFixture(User $user): void
+    {
+        Event::withoutGlobalScope('tenancy')
+            ->whereIn('nama', ['Kejuaraan di Surabaya', 'Kejuaraan di Malang'])
+            ->update(['created_by' => $user->id]);
     }
 
     /**
@@ -66,7 +97,9 @@ class RiwayatEventAuthorizationTest extends TestCase
             'tanggal_selesai' => now()->addDays(2),
         ]);
 
-        // Event skala Daerah di wilayah lain: TIDAK terjangkau akun kab/kota A.
+        // Event skala Daerah di wilayah lain. Karena atlet wilayah A ikut di
+        // sini (riwayatAdiEventB), event ini TERLIHAT oleh akun kab/kota A,
+        // tetapi tidak dikelolanya.
         $eventDiB = Event::create([
             'nama' => 'Kejuaraan di Malang',
             'jenis_id' => $jenis->id,
@@ -77,7 +110,9 @@ class RiwayatEventAuthorizationTest extends TestCase
             'tanggal_selesai' => now()->addDays(2),
         ]);
 
-        // Event skala Nasional di wilayah lain: terjangkau akun kab/kota A.
+        // Event skala Nasional di wilayah lain tanpa peserta wilayah A: sejak
+        // UAT 24 September 2026 skala tidak lagi membukanya otomatis untuk
+        // akun kab/kota A.
         $eventLuarTerbuka = Event::create([
             'nama' => 'Kejurnas di Malang',
             'jenis_id' => $jenis->id,
@@ -93,12 +128,14 @@ class RiwayatEventAuthorizationTest extends TestCase
             'domisili_id' => $kabA->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($orangA);
 
         $orangB = Orang::create([
             'nama' => 'Atlet Malang',
             'domisili_id' => $kabB->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($orangB);
 
         $riwayatA = RiwayatEvent::create([
             'event_id' => $eventDiA->id,
@@ -170,9 +207,10 @@ class RiwayatEventAuthorizationTest extends TestCase
 
     public function test_admin_kab_kota_can_update_riwayat_of_own_region()
     {
-        ['kabA' => $kabA, 'riwayatA' => $riwayatA] = $this->fixture();
+        ['kabA' => $kabA, 'riwayatA' => $riwayatA, 'eventDiA' => $eventDiA] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaOleh($eventDiA, $adminA);
 
         $response = $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
             'medali' => 'emas',
@@ -187,7 +225,12 @@ class RiwayatEventAuthorizationTest extends TestCase
         ]);
     }
 
-    public function test_admin_kab_kota_can_update_own_athlete_riwayat_at_event_in_other_region()
+    /**
+     * Aturan lama ("kewenangan riwayat mengikuti orangnya saja") diganti
+     * keputusan UAT 24 September 2026: hak atas atlet tidak otomatis memberi
+     * hak mengubah hasil event yang tidak dikelola akun.
+     */
+    public function test_admin_kab_kota_tidak_dapat_mengubah_hasil_atlet_sendiri_pada_event_yang_tidak_dikelola()
     {
         ['kabA' => $kabA, 'riwayatAdiEventB' => $riwayat] = $this->fixture();
 
@@ -198,15 +241,21 @@ class RiwayatEventAuthorizationTest extends TestCase
             'prestasi' => 'Juara 2 di Malang',
         ]);
 
-        $response->assertStatus(200);
+        $response->assertStatus(403);
 
         $this->assertDatabaseHas('riwayat_event', [
             'id' => $riwayat->id,
-            'medali' => 'perak',
+            'medali' => 'perunggu',
+            'prestasi' => 'Juara 3 di Malang',
         ]);
     }
 
-    public function test_admin_provinsi_can_update_riwayat_in_any_region()
+    /**
+     * Cakupan lintas wilayah Admin Dispora Provinsi tidak berarti hak kelola
+     * event: hasil pada event yang tidak dikelolanya ditolak (keputusan UAT
+     * 24 September 2026). Yang tetap boleh hanyalah koreksi kontingen.
+     */
+    public function test_admin_provinsi_bukan_pengelola_tidak_dapat_mengubah_hasil()
     {
         ['riwayatB' => $riwayatB] = $this->fixture();
 
@@ -217,25 +266,40 @@ class RiwayatEventAuthorizationTest extends TestCase
             'prestasi' => 'Koreksi provinsi',
         ]);
 
-        $response->assertStatus(200);
+        $response->assertStatus(403);
 
         $this->assertDatabaseHas('riwayat_event', [
             'id' => $riwayatB->id,
-            'medali' => 'perak',
+            'medali' => 'emas',
+            'prestasi' => 'Juara 1 Malang',
         ]);
     }
 
-    public function test_admin_provinsi_can_delete_riwayat_in_any_region()
+    public function test_admin_provinsi_pengelola_event_dapat_mengubah_dan_menghapus_hasil()
+    {
+        ['riwayatB' => $riwayatB, 'eventDiB' => $eventDiB] = $this->fixture();
+
+        $adminProv = $this->createAdmin('Admin Dispora Provinsi', ['kab_kota_id' => null]);
+        $this->kelolaOleh($eventDiB, $adminProv);
+
+        $this->actAs($adminProv)->putJson("/api/v1/riwayat-event/{$riwayatB->id}", [
+            'medali' => 'perak',
+        ])->assertStatus(200);
+        $this->assertDatabaseHas('riwayat_event', ['id' => $riwayatB->id, 'medali' => 'perak']);
+
+        $this->actAs($adminProv)->deleteJson("/api/v1/riwayat-event/{$riwayatB->id}")->assertStatus(200);
+        $this->assertDatabaseMissing('riwayat_event', ['id' => $riwayatB->id]);
+    }
+
+    public function test_admin_provinsi_bukan_pengelola_tidak_dapat_menghapus_riwayat()
     {
         ['riwayatB' => $riwayatB] = $this->fixture();
 
         $adminProv = $this->createAdmin('Admin Dispora Provinsi', ['kab_kota_id' => null]);
 
-        $response = $this->actAs($adminProv)->deleteJson("/api/v1/riwayat-event/{$riwayatB->id}");
+        $this->actAs($adminProv)->deleteJson("/api/v1/riwayat-event/{$riwayatB->id}")->assertStatus(403);
 
-        $response->assertStatus(200);
-
-        $this->assertDatabaseMissing('riwayat_event', ['id' => $riwayatB->id]);
+        $this->assertDatabaseHas('riwayat_event', ['id' => $riwayatB->id]);
     }
 
     public function test_kepala_dinas_provinsi_cannot_mutate_riwayat()
@@ -315,6 +379,7 @@ class RiwayatEventAuthorizationTest extends TestCase
             'domisili_id' => $kabB->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($orangBerNikB);
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
 
@@ -356,7 +421,12 @@ class RiwayatEventAuthorizationTest extends TestCase
         $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Titipan terlarang']);
     }
 
-    public function test_create_riwayat_with_accessible_event_in_other_region_succeeds()
+    /**
+     * Skala Nasional tidak lagi membuka event wilayah lain secara otomatis,
+     * dan hak atas atlet tidak memberi hak menulis ke event yang tidak
+     * dikelola (keputusan UAT 24 September 2026).
+     */
+    public function test_event_nasional_wilayah_lain_tidak_dapat_dipakai_menambah_riwayat()
     {
         ['kabA' => $kabA, 'orangA' => $orangA, 'eventLuarTerbuka' => $event] = $this->fixture();
 
@@ -368,12 +438,28 @@ class RiwayatEventAuthorizationTest extends TestCase
             ],
         ]);
 
-        $response->assertStatus(201);
+        $response->assertStatus(403);
+
+        $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Juara 1 Kejurnas']);
+    }
+
+    public function test_create_riwayat_pada_event_yang_dikelola_berhasil()
+    {
+        ['kabA' => $kabA, 'orangA' => $orangA, 'eventDiA' => $eventDiA] = $this->fixture();
+
+        $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaOleh($eventDiA, $adminA);
+
+        $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
+            'items' => [
+                ['event_id' => $eventDiA->id, 'medali' => 'emas', 'prestasi' => 'Juara 1 event sendiri'],
+            ],
+        ])->assertStatus(201);
 
         $this->assertDatabaseHas('riwayat_event', [
             'orang_id' => $orangA->id,
-            'event_id' => $event->id,
-            'prestasi' => 'Juara 1 Kejurnas',
+            'event_id' => $eventDiA->id,
+            'prestasi' => 'Juara 1 event sendiri',
         ]);
     }
 
@@ -382,11 +468,12 @@ class RiwayatEventAuthorizationTest extends TestCase
         [
             'kabA' => $kabA,
             'orangA' => $orangA,
-            'eventLuarTerbuka' => $eventSah,
+            'eventDiA' => $eventSah,
             'eventDiB' => $eventTerlarang,
         ] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaOleh($eventSah, $adminA);
 
         $response = $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
             'items' => [
@@ -411,6 +498,8 @@ class RiwayatEventAuthorizationTest extends TestCase
         ] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        // Event asal dikelola, event tujuan tidak: perpindahan tetap ditolak.
+        $this->kelolaOleh($eventDiA, $adminA);
 
         $response = $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
             'event_id' => $eventDiB->id,
@@ -426,15 +515,24 @@ class RiwayatEventAuthorizationTest extends TestCase
         ]);
     }
 
+    /** Perpindahan riwayat sah bila akun mengelola event asal DAN tujuan. */
     public function test_update_moving_riwayat_to_accessible_event_succeeds()
     {
         [
             'kabA' => $kabA,
             'riwayatA' => $riwayatA,
-            'eventLuarTerbuka' => $event,
+            'eventDiA' => $eventDiA,
         ] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaOleh($eventDiA, $adminA);
+        $event = $this->kelolaOleh(Event::create([
+            'nama' => 'Kejuaraan kedua Surabaya',
+            'jenis_id' => $eventDiA->jenis_id,
+            'kab_kota_id' => $kabA->id,
+            'skala_id' => $eventDiA->skala_id,
+            'penyelenggara' => 'Dispora Surabaya',
+        ]), $adminA);
 
         $response = $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
             'event_id' => $event->id,
@@ -459,9 +557,10 @@ class RiwayatEventAuthorizationTest extends TestCase
         ] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaOleh($eventDiB, $adminA);
 
-        // Event lama berada di luar jangkauan akun, tetapi tanpa perpindahan
-        // event, edit medali atas peserta sendiri tetap sah.
+        // Tanpa perpindahan event, edit medali oleh pengelola event atas
+        // peserta dalam cakupannya tetap sah.
         $response = $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayat->id}", [
             'medali' => 'emas',
         ]);
@@ -475,11 +574,13 @@ class RiwayatEventAuthorizationTest extends TestCase
         ]);
     }
 
+    /** Pengelola event di provinsi tetap dapat menambah peserta wilayah mana pun. */
     public function test_admin_provinsi_can_create_riwayat_for_event_in_any_region()
     {
         ['orangB' => $orangB, 'eventDiB' => $eventDiB] = $this->fixture();
 
         $adminProv = $this->createAdmin('Admin Dispora Provinsi', ['kab_kota_id' => null]);
+        $this->kelolaOleh($eventDiB, $adminProv);
 
         $response = $this->actAs($adminProv)->postJson("/api/v1/orang/{$orangB->id}/riwayat", [
             'items' => [
@@ -526,6 +627,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         ['kabA' => $kabA, 'orangA' => $orangA, 'eventDiA' => $eventDiA] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
             'items' => [
@@ -544,6 +646,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         ['kabA' => $kabA, 'orangA' => $orangA, 'eventDiA' => $eventDiA] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
             'items' => [
@@ -567,6 +670,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         ] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
             'items' => [
@@ -587,6 +691,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         ] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
             'items' => [
@@ -606,6 +711,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         $riwayatA->forceFill(['kab_kota_id' => $kabA->id])->save();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
             'kab_kota_id' => $kabB->id,
@@ -626,6 +732,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         $riwayatA->forceFill(['kab_kota_id' => $kabA->id])->save();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
             'kab_kota_id' => null,
@@ -647,6 +754,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         $riwayatA->forceFill(['kab_kota_id' => $kabB->id])->save();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
             'kab_kota_id' => $kabA->id,
@@ -667,6 +775,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         $riwayatA->forceFill(['kab_kota_id' => $kabB->id])->save();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
             'medali' => 'emas',
@@ -686,6 +795,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         $riwayatA->forceFill(['kab_kota_id' => $kabA->id])->save();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
             'kab_kota_id' => $kabA->id,
@@ -750,6 +860,7 @@ class RiwayatEventAuthorizationTest extends TestCase
         $eventTerhapus->delete();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
         $this->actAs($adminA)
             ->putJson("/api/v1/riwayat-event/{$riwayatA->id}", [
@@ -784,9 +895,10 @@ class RiwayatEventAuthorizationTest extends TestCase
         ] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $this->kelolaEventFixture($adminA);
 
-        // UI mengirim ulang event_id yang sama; event lama berada di luar
-        // jangkauan akun, tetapi riwayat tidak berpindah ke mana pun.
+        // UI mengirim ulang event_id yang sama; riwayat tidak berpindah ke
+        // mana pun, jadi pemeriksaan event tujuan tidak berlaku.
         $response = $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayat->id}", [
             'event_id' => $eventDiB->id,
             'medali' => 'emas',

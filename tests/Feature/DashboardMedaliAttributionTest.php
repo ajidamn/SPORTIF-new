@@ -22,6 +22,7 @@ use Tests\TestCase;
  */
 class DashboardMedaliAttributionTest extends TestCase
 {
+    use \Tests\Feature\Concerns\MelengkapiCakupanUji;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -32,6 +33,8 @@ class DashboardMedaliAttributionTest extends TestCase
 
     protected function createAdmin(string $role, array $attributes = []): User
     {
+        $attributes = $this->lengkapiCakupanAkun($role, $attributes);
+
         $user = User::factory()->create(array_merge([
             'is_active' => true,
             'google2fa_secret' => 'SECRET1234567890',
@@ -101,12 +104,14 @@ class DashboardMedaliAttributionTest extends TestCase
             'domisili_id' => $kabB->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($atletDomisiliB);
 
         $atletDomisiliA = Orang::create([
             'nama' => 'Atlet Domisili Surabaya',
             'domisili_id' => $kabA->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($atletDomisiliA);
 
         // Emas untuk kontingen A, diraih atlet berdomisili B, di event wilayah B.
         $medaliKontingenA = RiwayatEvent::create([
@@ -391,6 +396,7 @@ class DashboardMedaliAttributionTest extends TestCase
             'domisili_id' => $kabA->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($atletTanpaMedali);
 
         // Dua bentuk "tanpa medali" yang ada di data: tanda '-' dan NULL.
         RiwayatEvent::create([

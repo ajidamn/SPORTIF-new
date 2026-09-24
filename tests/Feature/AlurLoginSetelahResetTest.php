@@ -44,6 +44,22 @@ class AlurLoginSetelahResetTest extends TestCase
         ]);
     }
 
+    /**
+     * Domain akun. Role Admin Dispora Kab/Kota wajib terikat satu domain,
+     * sehingga akun uji tanpa domain akan ditahan sebelum sampai ke perilaku
+     * yang diuji berkas ini (alur email sesudah reset).
+     */
+    private function domain(string $nama = 'Olahraga Prestasi'): int
+    {
+        $ada = DB::table('jenis')->where('nama', $nama)->value('id');
+
+        return $ada ?: DB::table('jenis')->insertGetId([
+            'nama'       => $nama,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
     /** Operator lengkap sebelum reset: punya MFA, email, dan recovery code. */
     private function operatorSebelumReset(string $username = 'dispora_uji'): array
     {
@@ -53,6 +69,7 @@ class AlurLoginSetelahResetTest extends TestCase
             'email_verified_at' => now(),
             'password'          => Hash::make(self::KATA_SANDI),
             'kab_kota_id'       => $this->wilayah(),
+            'jenis_id'          => $this->domain(),
         ]);
         $user->assignRole(ResetAkunDisporaKabKota::ROLE_SASARAN);
         $user->forceFill(['google2fa_secret' => app('pragmarx.google2fa')->generateSecretKey()])->save();

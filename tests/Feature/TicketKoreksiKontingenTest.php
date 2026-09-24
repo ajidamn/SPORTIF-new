@@ -20,6 +20,7 @@ use Tests\TestCase;
  */
 class TicketKoreksiKontingenTest extends TestCase
 {
+    use \Tests\Feature\Concerns\MelengkapiCakupanUji;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -30,6 +31,8 @@ class TicketKoreksiKontingenTest extends TestCase
 
     protected function createAdmin(string $role, array $attributes = []): User
     {
+        $attributes = $this->lengkapiCakupanAkun($role, $attributes);
+
         $user = User::factory()->create(array_merge([
             'is_active' => true,
             'google2fa_secret' => 'SECRET1234567890',
@@ -67,7 +70,9 @@ class TicketKoreksiKontingenTest extends TestCase
         ]);
 
         $atletA = Orang::create(['nama' => 'Atlet Surabaya', 'domisili_id' => $kabA->id, 'is_active' => true]);
+        $this->statusDomainUji($atletA);
         $atletB = Orang::create(['nama' => 'Atlet Malang', 'domisili_id' => $kabB->id, 'is_active' => true]);
+        $this->statusDomainUji($atletB);
 
         // Riwayat peserta wilayah A yang kontingennya keliru tercatat ke B.
         $riwayatA = RiwayatEvent::create([
@@ -175,6 +180,7 @@ class TicketKoreksiKontingenTest extends TestCase
     {
         $kabC = KabKota::where('name', 'Kota Kediri')->firstOrFail();
         $atletC = Orang::create(['nama' => 'Atlet Kediri', 'domisili_id' => $kabC->id, 'is_active' => true]);
+        $this->statusDomainUji($atletC);
 
         // Event berskala Nasional: terjangkau seluruh akun kab/kota, seperti
         // POPDA pada data nyata.
@@ -254,6 +260,7 @@ class TicketKoreksiKontingenTest extends TestCase
         ]);
 
         $atletC = Orang::create(['nama' => 'Atlet Kediri Luar', 'domisili_id' => $kabC->id, 'is_active' => true]);
+        $this->statusDomainUji($atletC);
 
         $riwayatLuar = RiwayatEvent::create([
             'event_id' => $eventLuar->id,

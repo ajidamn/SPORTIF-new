@@ -15,13 +15,29 @@ class MfaSecurityTest extends TestCase
 
     use RefreshDatabase;
 
+    /**
+     * Akun uji selalu diberi role.
+     *
+     * Akun tanpa role sama sekali kini ditahan CheckDomainBinding: tanpa role
+     * tidak ada kebijakan yang menentukan cakupannya, dan membiarkannya lewat
+     * berarti memberi seluruh data operasional kepada akun tanpa kewenangan.
+     * Role di sini hanya prasyarat agar pengujian MFA menguji MFA, bukan RBAC.
+     */
+    protected function berikanRoleDasar(User $user): User
+    {
+        \Spatie\Permission\Models\Role::findOrCreate('Admin Dispora Provinsi', 'web');
+        $user->assignRole('Admin Dispora Provinsi');
+
+        return $user;
+    }
+
     protected function createUserWithMfa($secret = null): User
     {
         if (!$secret) {
             $secret = app('pragmarx.google2fa')->generateSecretKey();
         }
 
-        $user = User::factory()->create();
+        $user = $this->berikanRoleDasar(User::factory()->create());
         $user->forceFill(['google2fa_secret' => $secret])->save();
         $user->refresh();
         return $user;
@@ -29,7 +45,7 @@ class MfaSecurityTest extends TestCase
 
     protected function createUserWithoutMfa(): User
     {
-        $user = User::factory()->create();
+        $user = $this->berikanRoleDasar(User::factory()->create());
         $user->refresh();
         return $user;
     }

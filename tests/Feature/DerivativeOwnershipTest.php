@@ -19,6 +19,7 @@ use Tests\TestCase;
  */
 class DerivativeOwnershipTest extends TestCase
 {
+    use \Tests\Feature\Concerns\MelengkapiCakupanUji;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -29,6 +30,8 @@ class DerivativeOwnershipTest extends TestCase
 
     protected function createAdmin(string $role, array $attributes = []): User
     {
+        $attributes = $this->lengkapiCakupanAkun($role, $attributes);
+
         $user = User::factory()->create(array_merge([
             'is_active' => true,
             'google2fa_secret' => 'SECRET1234567890',
@@ -60,6 +63,9 @@ class DerivativeOwnershipTest extends TestCase
         return Prasarana::create([
             'nama' => $nama,
             'lokasi_id' => $kab->id,
+            // Prasarana pada data sebenarnya selalu berdomain; tanpa domain ia
+            // berada di luar cakupan akun berdomain.
+            'jenis_id' => $this->jenisUji()->id,
             'alamat' => 'Jalan Uji 1',
         ]);
     }

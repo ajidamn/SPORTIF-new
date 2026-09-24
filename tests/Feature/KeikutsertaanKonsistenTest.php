@@ -71,6 +71,16 @@ class KeikutsertaanKonsistenTest extends TestCase
         return $event->fresh();
     }
 
+    /**
+     * Menjadikan akun pengelola sah event (pembuatnya). Sejak keputusan UAT
+     * 24 September 2026 menulis keikutsertaan memerlukan hak kelola event;
+     * tes di sini menguji aturan konsistensi, jadi aktornya pengelola sah.
+     */
+    private function kelola(Event $event, User $user): void
+    {
+        $event->forceFill(['created_by' => $user->id])->save();
+    }
+
     private function buatOrang(string $nama): Orang
     {
         return Orang::create([
@@ -87,6 +97,7 @@ class KeikutsertaanKonsistenTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Tunggal');
 
         $item = ['event_id' => $event->id, 'kategori' => 'Kewirausahaan'];
@@ -104,6 +115,7 @@ class KeikutsertaanKonsistenTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Normalisasi Tunggal');
 
         $this->actAs($admin)->postJson("/api/v1/orang/{$orang->id}/riwayat", [
@@ -124,6 +136,7 @@ class KeikutsertaanKonsistenTest extends TestCase
     {
         $event = $this->buatEvent('perlombaan', 'Kepemudaan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Kepemudaan Tunggal');
 
         $this->actAs($admin)->postJson("/api/v1/orang/{$orang->id}/riwayat", [
@@ -138,6 +151,7 @@ class KeikutsertaanKonsistenTest extends TestCase
         $cabor = Cabor::take(2)->pluck('id');
         $event = $this->buatEvent('perlombaan', 'Olahraga Prestasi', [$cabor[0]]);
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Atlet Cabor Asing Tunggal');
 
         $this->actAs($admin)->postJson("/api/v1/orang/{$orang->id}/riwayat", [
@@ -151,6 +165,7 @@ class KeikutsertaanKonsistenTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Ganda Dalam Request');
 
         $this->actAs($admin)->postJson("/api/v1/orang/{$orang->id}/riwayat", [
@@ -167,6 +182,7 @@ class KeikutsertaanKonsistenTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Dua Kelompok');
 
         $this->actAs($admin)->postJson("/api/v1/orang/{$orang->id}/riwayat", [
@@ -185,6 +201,7 @@ class KeikutsertaanKonsistenTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Edit Bentrok');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -211,6 +228,7 @@ class KeikutsertaanKonsistenTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Edit Normalisasi');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -231,6 +249,7 @@ class KeikutsertaanKonsistenTest extends TestCase
         $cabor = Cabor::take(2)->pluck('id');
         $event = $this->buatEvent('perlombaan', 'Olahraga Prestasi', [$cabor[0]]);
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Atlet Edit Cabor');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -251,6 +270,7 @@ class KeikutsertaanKonsistenTest extends TestCase
         $cabor = Cabor::take(2)->pluck('id');
         $event = $this->buatEvent('perlombaan', 'Olahraga Prestasi', [$cabor[0]]);
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Atlet Baris Warisan');
 
         // Baris lama yang cabornya tidak ada di daftar event — keadaan yang bisa

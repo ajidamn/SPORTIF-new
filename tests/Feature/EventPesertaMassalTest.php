@@ -25,6 +25,7 @@ use Tests\TestCase;
  */
 class EventPesertaMassalTest extends TestCase
 {
+    use \Tests\Feature\Concerns\MelengkapiCakupanUji;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -35,6 +36,8 @@ class EventPesertaMassalTest extends TestCase
 
     private function buatUser(string $role, array $atribut = []): User
     {
+        $atribut = $this->lengkapiCakupanAkun($role, $atribut);
+
         $user = User::factory()->create(array_merge([
             'email'            => 'uji.' . uniqid() . '@sportif.test',
             'is_active'        => true,
@@ -82,6 +85,15 @@ class EventPesertaMassalTest extends TestCase
         return $event->fresh();
     }
 
+    /**
+     * Menjadikan akun pengelola sah event (pembuatnya). Sejak keputusan UAT
+     * 24 September 2026 menambah peserta memerlukan hak kelola event.
+     */
+    private function kelola(Event $event, User $user): void
+    {
+        $event->forceFill(['created_by' => $user->id])->save();
+    }
+
     private function buatOrang(string $nama, ?int $domisiliId = null): Orang
     {
         return Orang::create([
@@ -118,14 +130,26 @@ class EventPesertaMassalTest extends TestCase
 
     public function test_jenis_event_tidak_dikenali_memakai_narasi_netral(): void
     {
+        // Nilai tak dikenal disetel pada instance, bukan ditulis ke kolom.
+        // `events.jenis_event` bertipe ENUM, sehingga MySQL/MariaDB dalam mode
+        // strict menolak nilai di luar daftarnya — versi lama tes ini hanya
+        // dapat berjalan di sqlite. Yang diuji tetap sama: pemetaan nilai tak
+        // dikenal menjadi narasi netral.
         $event = $this->buatEvent('perlombaan');
-        DB::table('events')->where('id', $event->id)->update(['jenis_event' => 'jambore']);
+        $event->jenis_event = 'jambore';
 
-        $mode = ModeKegiatan::untuk($event->fresh());
+        $mode = ModeKegiatan::untuk($event);
 
         $this->assertSame(ModeKegiatan::UMUM, $mode->mode());
         $this->assertFalse($mode->medaliBerlaku(), 'Jenis tak dikenal tidak boleh otomatis dianggap kompetisi medali.');
         $this->assertSame('Peserta Kegiatan', $mode->judulPeserta());
+
+        // Pemetaannya dipastikan pula pada fungsi murninya, termasuk untuk
+        // domain yang memang memakai cabor.
+        $murni = ModeKegiatan::dariNilai('jambore', 'Olahraga Prestasi');
+        $this->assertSame(ModeKegiatan::UMUM, $murni->mode());
+        $this->assertFalse($murni->medaliBerlaku());
+        $this->assertSame('Peserta Kegiatan', $murni->judulPeserta());
     }
 
     // ── Tampilan halaman peserta ─────────────────────────────
@@ -209,6 +233,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = collect(['Peserta A', 'Peserta B', 'Peserta C'])->map(fn ($n) => $this->buatOrang($n));
 
         $respons = $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -231,6 +256,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $sah = collect(['Sah Satu', 'Sah Dua'])->map(fn ($n) => $this->buatOrang($n));
 
         $respons = $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -252,6 +278,8 @@ class EventPesertaMassalTest extends TestCase
         $luar = $this->buatOrang('Rahasia Wilayah Lain', $wilayah[0]->id);
 
         $adminB = $this->buatUser('Admin Dispora Kab/Kota', ['kab_kota_id' => $wilayah[1]->id]);
+        $event->forceFill(['kab_kota_id' => $wilayah[1]->id])->save();
+        $this->kelola($event, $adminB);
 
         $respons = $this->actAs($adminB)->postJson("/api/v1/events/{$event->id}/peserta", [
             'orang_ids' => [$luar->id],
@@ -266,6 +294,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Ganda');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -279,6 +308,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Ulang');
 
         $payload = ['orang_ids' => [$orang->id], 'kategori' => 'Pemasaran Digital'];
@@ -293,6 +323,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Dua Subkegiatan');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -316,6 +347,7 @@ class EventPesertaMassalTest extends TestCase
         $cabor = Cabor::take(2)->pluck('id');
         $event = $this->buatEvent('perlombaan', 'Olahraga Prestasi', $cabor->all());
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Atlet Dua Nomor');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -333,6 +365,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Normalisasi');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -355,6 +388,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Tanpa Subkegiatan');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -369,6 +403,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('perlombaan', 'Kepramukaan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Pramuka');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -383,6 +418,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('perlombaan', 'Kepramukaan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Peserta Kepramukaan');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -400,6 +436,7 @@ class EventPesertaMassalTest extends TestCase
         $cabor = Cabor::take(2)->pluck('id');
         $event = $this->buatEvent('perlombaan', 'Olahraga Prestasi', [$cabor[0]]);
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Atlet Cabor Asing');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -414,6 +451,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('perlombaan', 'Olahraga Prestasi', [Cabor::firstOrFail()->id]);
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
         $orang = $this->buatOrang('Atlet Tanpa Medali Massal');
 
         $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/peserta", [
@@ -469,6 +507,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('pelatihan');
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
 
         $this->actAs($admin)->getJson("/api/v1/events/{$event->id}")
             ->assertOk()
@@ -481,6 +520,7 @@ class EventPesertaMassalTest extends TestCase
     {
         $event = $this->buatEvent('perlombaan', 'Olahraga Prestasi', [Cabor::firstOrFail()->id]);
         $admin = $this->buatUser('Admin Dispora Provinsi');
+        $this->kelola($event, $admin);
 
         $respons = $this->actAs($admin)->postJson("/api/v1/events/{$event->id}/riwayat/import", []);
 

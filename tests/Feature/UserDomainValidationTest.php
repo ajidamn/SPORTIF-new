@@ -25,6 +25,15 @@ class UserDomainValidationTest extends TestCase
     }
 
     /**
+     * Domain wajib bagi role yang menurut kebijakan terikat satu bidang
+     * (Admin Pengprov, Admin Bidang Provinsi, Admin Dispora Kab/Kota).
+     */
+    protected function jenisWajib(): int
+    {
+        return Jenis::orderBy('id')->firstOrFail()->id;
+    }
+
+    /**
      * Helper to authenticate as superadmin
      */
     protected function actAsSuperAdmin()
@@ -63,6 +72,7 @@ class UserDomainValidationTest extends TestCase
             'password' => 'Sportif2026!',
             'role' => 'Admin Pengprov',
             'cabor_id' => $cabor->id,
+            'jenis_id' => $this->jenisWajib(),
         ];
 
         $response = $this->postJson('/api/v1/users', $payload);
@@ -168,6 +178,7 @@ class UserDomainValidationTest extends TestCase
             'password' => 'Sportif2026!',
             'role' => 'Admin Pengprov',
             'cabor_id' => $cabor->id,
+            'jenis_id' => $this->jenisWajib(),
         ];
 
         $response = $this->postJson('/api/v1/users', $payload);
@@ -255,6 +266,7 @@ class UserDomainValidationTest extends TestCase
             'email' => 'dispora2@test.com',
             'role' => 'Admin Pengprov',
             'cabor_id' => $cabor->id,
+            'jenis_id' => $this->jenisWajib(),
         ];
 
         $responseUpdate = $this->putJson("/api/v1/users/{$userId}", $updatePayload);
@@ -326,6 +338,7 @@ class UserDomainValidationTest extends TestCase
             'password' => 'Sportif2026!',
             'role' => 'Admin Pengprov',
             'cabor_id' => $cabor->id,
+            'jenis_id' => $this->jenisWajib(),
         ];
 
         $response = $this->postJson('/api/v1/users', $payload);
@@ -363,6 +376,7 @@ class UserDomainValidationTest extends TestCase
             'email' => 'multivalid@test.com',
             'password' => \Illuminate\Support\Facades\Hash::make('Sportif2026!'),
             'cabor_id' => $cabor->id,
+            'jenis_id' => $this->jenisWajib(),
             'is_active' => true,
         ]);
         $multiUser->assignRole(['Admin Dispora Provinsi', 'Admin Pengprov']);
@@ -389,7 +403,7 @@ class UserDomainValidationTest extends TestCase
         $this->assertTrue($user->hasRole('Admin Dispora Provinsi'));
     }
 
-    public function test_transaction_rolls_back_if_sync_roles_fails()
+    public function test_role_yang_tidak_terdaftar_ditolak_validasi_tanpa_mengubah_data()
     {
         $this->actAsSuperAdmin();
         $cabor = Cabor::first();
@@ -401,28 +415,33 @@ class UserDomainValidationTest extends TestCase
             'password' => 'Sportif2026!',
             'role' => 'Admin Pengprov',
             'cabor_id' => $cabor->id,
+            'jenis_id' => $this->jenisWajib(),
         ];
 
         $response = $this->postJson('/api/v1/users', $payload);
         $userId = $response->json('id');
 
-        // Simulate failure by passing a non-existent role, causing Spatie Permission to throw exception
+        // Role yang tidak ada pada tabel `roles` dulu lolos validasi dan baru
+        // gagal di dalam transaksi sebagai galat 500 tanpa menunjuk field.
+        // Sekarang ditolak sebagai galat validasi pada field `role`.
         $updatePayload = [
             'name' => 'After Error',
             'username' => 'before_error',
             'email' => 'before@test.com',
             'role' => 'Role Hantu Yang Tidak Ada',
             'cabor_id' => $cabor->id,
+            'jenis_id' => $this->jenisWajib(),
         ];
 
         $responseUpdate = $this->putJson("/api/v1/users/{$userId}", $updatePayload);
-        $responseUpdate->assertStatus(500); // or whatever exception handler returns
+        $responseUpdate->assertStatus(422)->assertJsonValidationErrors(['role']);
 
-        // Assert that attributes are rolled back
+        // Tidak ada atribut yang berubah.
         $this->assertDatabaseHas('users', [
             'id' => $userId,
-            'name' => 'Before Error', // Not 'After Error'
+            'name' => 'Before Error',
         ]);
+        $this->assertTrue(User::find($userId)->hasRole('Admin Pengprov'));
     }
 
     public function test_legacy_incomplete_user_api_access_is_rejected_with_403()
@@ -592,6 +611,7 @@ class UserDomainValidationTest extends TestCase
             'email' => $userProv->email,
             'role' => 'Admin Dispora Kab/Kota',
             'kab_kota_id' => $kab->id, // SAH
+            'jenis_id' => $this->jenisWajib(),
         ]);
         $resChangeRoleValid->assertStatus(200);
 

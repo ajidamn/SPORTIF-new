@@ -21,6 +21,7 @@ use Tests\TestCase;
  */
 class EventPesertaFormContractTest extends TestCase
 {
+    use \Tests\Feature\Concerns\MelengkapiCakupanUji;
     use RefreshDatabase;
 
     protected function setUp(): void
@@ -31,6 +32,8 @@ class EventPesertaFormContractTest extends TestCase
 
     protected function createAdmin(string $role, array $attributes = []): User
     {
+        $attributes = $this->lengkapiCakupanAkun($role, $attributes);
+
         $user = User::factory()->create(array_merge([
             'is_active' => true,
             'google2fa_secret' => 'SECRET1234567890',
@@ -78,6 +81,7 @@ class EventPesertaFormContractTest extends TestCase
             'domisili_id' => $kabA->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($orangA);
 
         return compact('kabA', 'kabB', 'jenis', 'skala', 'cabor', 'event', 'orangA');
     }
@@ -114,6 +118,8 @@ class EventPesertaFormContractTest extends TestCase
         ['kabA' => $kabA, 'event' => $event, 'cabor' => $cabor, 'orangA' => $orangA] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        // Menulis peserta memerlukan hak kelola event (keputusan UAT 24 Sep 2026).
+        $event->forceFill(['created_by' => $adminA->id])->save();
 
         // Bentuk body persis seperti yang dikirim savePeserta().
         $response = $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
@@ -143,6 +149,7 @@ class EventPesertaFormContractTest extends TestCase
         ['kabA' => $kabA, 'event' => $event, 'cabor' => $cabor, 'orangA' => $orangA] = $this->fixture();
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $event->forceFill(['created_by' => $adminA->id])->save();
 
         // Form menghilangkan kab_kota_id saat pilihan kosong.
         $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
@@ -169,6 +176,7 @@ class EventPesertaFormContractTest extends TestCase
             'domisili_id' => $kabB->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($orangB);
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
 
@@ -205,6 +213,7 @@ class EventPesertaFormContractTest extends TestCase
         ]);
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
+        $event->forceFill(['created_by' => $adminA->id])->save();
 
         // Form mengunci kontingen historis: payload tidak memuat kab_kota_id.
         $this->actAs($adminA)->putJson("/api/v1/riwayat-event/{$riwayat->id}", [
@@ -255,9 +264,14 @@ class EventPesertaFormContractTest extends TestCase
         $response->assertSee('ajukan aduan kepada Admin Dispora Provinsi', false);
     }
 
-    // ── B-18: kontrol peserta terpisah dari hak master Event ────
+    // ── Hak kelola peserta mengikuti hak kelola event ───────────
+    //
+    // Keputusan UAT 24 September 2026 menggantikan aturan B-18 lama
+    // ("kontrol peserta terpisah dari hak master Event"): akun yang boleh
+    // melihat event tetapi bukan pengelolanya mendapat tampilan baca saja, dan
+    // backend menolak penambahan peserta darinya.
 
-    public function test_admin_bukan_pembuat_event_tetap_melihat_kontrol_peserta()
+    public function test_admin_bukan_pembuat_event_mendapat_tampilan_baca_saja()
     {
         ['kabA' => $kabA, 'event' => $event] = $this->fixture();
 
@@ -269,11 +283,12 @@ class EventPesertaFormContractTest extends TestCase
         $response = $this->actAs($adminA)->get("/admin/events/{$event->id}/peserta");
         $response->assertStatus(200);
 
-        // Mengelola peserta tidak lagi bergantung pada kepemilikan master Event.
-        $response->assertSee('Tambah Peserta');
+        $response->assertDontSee('Tambah Peserta');
+        $response->assertSee('bannerBacaSaja', false);
+        $response->assertSee('const BOLEH_KELOLA_EVENT = false;', false);
     }
 
-    public function test_admin_bukan_pembuat_event_dapat_menambah_peserta_wilayahnya()
+    public function test_admin_bukan_pembuat_event_tidak_dapat_menambah_peserta_wilayahnya()
     {
         ['kabA' => $kabA, 'event' => $event, 'cabor' => $cabor, 'orangA' => $orangA] = $this->fixture();
 
@@ -289,11 +304,10 @@ class EventPesertaFormContractTest extends TestCase
                 'medali' => 'emas',
                 'prestasi' => 'Ditambah admin bukan pembuat event',
             ]],
-        ])->assertStatus(201);
+        ])->assertStatus(403);
 
-        $this->assertDatabaseHas('riwayat_event', [
+        $this->assertDatabaseMissing('riwayat_event', [
             'prestasi' => 'Ditambah admin bukan pembuat event',
-            'kab_kota_id' => $kabA->id,
         ]);
     }
 
@@ -334,6 +348,7 @@ class EventPesertaFormContractTest extends TestCase
             'domisili_id' => $kabB->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($orangB);
 
         $riwayatB = RiwayatEvent::create([
             'event_id' => $event->id,
@@ -406,14 +421,20 @@ class EventPesertaFormContractTest extends TestCase
         $this->assertDatabaseMissing('riwayat_event', ['prestasi' => 'Percobaan role eksekutif']);
     }
 
-    public function test_event_lintas_wilayah_yang_terjangkau_tetap_dapat_dikelola()
+    /**
+     * Keputusan UAT 24 September 2026: skala Nasional/Provinsi tidak lagi
+     * membuka event wilayah lain secara otomatis, dan melihat tidak sama
+     * dengan mengelola. Kegiatan semacam ini tetap dapat ditelusuri lewat
+     * kalender umum.
+     */
+    public function test_event_nasional_wilayah_lain_tidak_otomatis_terlihat_maupun_dikelola()
     {
         ['kabA' => $kabA, 'kabB' => $kabB, 'cabor' => $cabor, 'orangA' => $orangA] = $this->fixture();
 
         $jenis = Jenis::where('nama', 'Olahraga Prestasi')->firstOrFail();
         $skalaNasional = Skala::where('nama', 'Nasional')->firstOrFail();
 
-        // Digelar di wilayah lain, tetapi skalanya membuatnya terjangkau akun A.
+        // Digelar di wilayah lain tanpa peserta wilayah A.
         $eventNasionalDiB = Event::create([
             'nama' => 'Kejurnas di Malang',
             'jenis_id' => $jenis->id,
@@ -427,11 +448,9 @@ class EventPesertaFormContractTest extends TestCase
 
         $adminA = $this->createAdmin('Admin Dispora Kab/Kota', ['kab_kota_id' => $kabA->id]);
 
-        // Luar wilayah bukan berarti luar kewenangan.
         $this->actAs($adminA)
             ->get("/admin/events/{$eventNasionalDiB->id}/peserta")
-            ->assertStatus(200)
-            ->assertSee('Tambah Peserta');
+            ->assertStatus(404);
 
         $this->actAs($adminA)->postJson("/api/v1/orang/{$orangA->id}/riwayat", [
             'items' => [[
@@ -440,12 +459,16 @@ class EventPesertaFormContractTest extends TestCase
                 'medali' => 'emas',
                 'prestasi' => 'Peserta wilayah A di kejurnas',
             ]],
-        ])->assertStatus(201);
+        ])->assertStatus(403);
 
-        $this->assertDatabaseHas('riwayat_event', [
+        $this->assertDatabaseMissing('riwayat_event', [
             'prestasi' => 'Peserta wilayah A di kejurnas',
-            'kab_kota_id' => $kabA->id,
         ]);
+
+        // Tetap tampil di kalender umum (kegiatan terpublikasi).
+        $this->actAs($adminA)->getJson("/api/v1/public/events/{$eventNasionalDiB->id}")
+            ->assertOk()
+            ->assertJsonPath('nama', 'Kejurnas di Malang');
     }
 
     public function test_halaman_peserta_memakai_flag_terpisah_dan_tanpa_nik()
@@ -470,6 +493,7 @@ class EventPesertaFormContractTest extends TestCase
             'domisili_id' => $kabB->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($orangB);
 
         // Riwayat lama: kontingen belum pernah ditetapkan.
         $riwayatLama = RiwayatEvent::create([
@@ -508,6 +532,7 @@ class EventPesertaFormContractTest extends TestCase
             'domisili_id' => $kabB->id,
             'is_active' => true,
         ]);
+        $this->statusDomainUji($orangB);
 
         $riwayatLama = RiwayatEvent::create([
             'event_id' => $event->id,

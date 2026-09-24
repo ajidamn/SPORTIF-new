@@ -23,6 +23,9 @@ Homestead.json
 Homestead.yaml
 Thumbs.db
 *.md
+# Pengecualian spesifik: dokumen aturan akses final, bebas kredensial dan
+# data pribadi. Dokumen .md lain tetap diabaikan.
+!docs/rbac-sportif.md
 
 # Dump, backup, dan artefak berisi data operasional.
 # Dump database memuat hash password, secret MFA, dan data pribadi, sehingga

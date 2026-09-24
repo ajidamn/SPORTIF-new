@@ -487,8 +487,14 @@ class AdminMfaResetTest extends TestCase
 
         $otp = app('pragmarx.google2fa')->getCurrentOtp($admin->google2fa_secret);
 
-        // Force LogSistem to throw an exception by dropping the table
-        \Illuminate\Support\Facades\Schema::drop('log_sistem');
+        // Kegagalan audit dipaksa lewat event model, bukan dengan menghapus
+        // tabelnya. DDL seperti Schema::drop() memicu commit implisit pada
+        // MySQL/MariaDB, sehingga transaksi sudah terlanjur tersimpan dan tes
+        // ini dulu hanya dapat berjalan di sqlite. Yang diuji tetap sama:
+        // penulisan audit yang gagal harus membatalkan seluruh transaksi.
+        \App\Models\LogSistem::creating(function () {
+            throw new \RuntimeException('Penulisan audit sengaja digagalkan oleh pengujian.');
+        });
 
         $response = $this->actingAs($admin)->withSession([
             'mfa_verified' => true,
