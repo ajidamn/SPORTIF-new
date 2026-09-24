@@ -15,20 +15,32 @@ use Illuminate\Support\Facades\DB;
 
 class DashboardApiController extends Controller
 {
+    /**
+     * Cakupan angka dasbor.
+     *
+     * Tabel OrangStatus dan RiwayatEvent tidak memakai TenancyScope, sehingga
+     * parameter di sinilah satu-satunya penjaga. Nilainya dibaca dari
+     * AccessScope — bukan langsung dari kolom akun — supaya dasbor memakai
+     * aturan yang sama dengan daftar, ekspor, dan detail: role lintas domain
+     * memperoleh seluruh angka, dan akun yang cakupan wajibnya belum lengkap
+     * tidak memperoleh angka apa pun.
+     */
     private function getScopeParams($request)
     {
         $user = auth()->user();
-        
-        // Cek apakah user = Ketua NPCI
-        $isNPCI = false;
-        if ($user) {
-            $isNPCI = $user->hasRole('Ketua NPCI Provinsi') || $user->hasRole('Ketua NPCI Kab/Kota');
-        }
-        
-        $kab_kota_id = $user->kab_kota_id ?? $request->kab_kota_id;
-        $jenis_id = $user->jenis_id ?? $request->jenis_id;
-        $cabor_id = $user->cabor_id ?? $request->cabor_id;
+        $scope = \App\Support\AccessScope::untuk($user);
+
+        // Dimensi yang dikunci cakupan akun tidak dapat dilebarkan lewat query
+        // string; dimensi yang bebas boleh dipakai sebagai penyaring tampilan.
+        $kab_kota_id = $scope->kabKotaId() ?? $request->kab_kota_id;
+        $jenis_id    = $scope->jenisId()   ?? $request->jenis_id;
+        $cabor_id    = $scope->caborId()   ?? $request->cabor_id;
+
+        $isNPCI = $scope->disabilitasSaja();
         $disabilitas = $isNPCI ? true : (in_array($request->disabilitas, ['true', '1', 1, true], true));
+
+        // Akun yang cakupan wajibnya belum lengkap tidak pernah sampai ke sini:
+        // middleware `domain.binding` menahannya di depan seluruh grup /api/v1.
 
         return compact('user', 'kab_kota_id', 'jenis_id', 'cabor_id', 'disabilitas', 'isNPCI');
     }
@@ -56,15 +68,14 @@ class DashboardApiController extends Controller
         $total_pelatih = (clone $qStatus)->whereHas('peran', fn($q) => $q->where('nama', 'Pelatih'))->count(DB::raw('DISTINCT orang_id'));
         $total_wasit = (clone $qStatus)->whereHas('peran', fn($q) => $q->where('nama', 'Wasit/Juri'))->count(DB::raw('DISTINCT orang_id'));
 
-        // Event
+        // Event — cakupan wilayah/domain/cabor akun diterapkan TenancyScope,
+        // dan status persetujuan/pembatalan mengikuti daftar event operasional
+        // sehingga angka dan daftar merujuk himpunan yang sama. Wilayah yang
+        // dipilih lewat query string hanya mempersempit.
         $qEvent = Event::query();
-        if ($kab_kota_id) {
-            $qEvent->where(function($q) use ($kab_kota_id) {
-                $q->where('kab_kota_id', $kab_kota_id)
-                  ->orWhereHas('skala', function($sq) {
-                      $sq->where('nama', '!=', 'Daerah');
-                  });
-            });
+        \App\Support\KewenanganEvent::terapkanVisibilitasOperasional($qEvent, $user);
+        if ($request->filled('kab_kota_id') && \App\Support\AccessScope::untuk($user)->kabKotaId() === null) {
+            $qEvent->where('events.kab_kota_id', (int) $request->kab_kota_id);
         }
         if ($jenis_id) $qEvent->where('jenis_id', $jenis_id);
         if ($cabor_id) $qEvent->whereHas('cabors', fn($q) => $q->where('cabors.id', $cabor_id));
@@ -89,7 +100,11 @@ class DashboardApiController extends Controller
             });
         }
         if ($jenis_id) $qOrg->where('jenis_id', $jenis_id);
-        if ($cabor_id) $qOrg->where('cabor_id', $cabor_id);
+        // Kolom cabor organisasi baru ada setelah migrasi 2026_09_23_140000.
+        // Tanpa pemeriksaan ini akun bercabor memperoleh galat 500.
+        if ($cabor_id && \Illuminate\Support\Facades\Schema::hasColumn('organisasi', 'cabor_id')) {
+            $qOrg->where('cabor_id', $cabor_id);
+        }
         $total_organisasi = $qOrg->count();
 
         // Sekolah
@@ -100,9 +115,16 @@ class DashboardApiController extends Controller
             $total_sekolah = $qSekolah->count();
         }
 
+        // Kartu peran memakai aturan yang sama dengan dasbor admin: orang unik
+        // per peran, pengecualian lintas cabor hanya untuk dua kartu umum.
+        $kartu = \App\Support\StatistikDasbor::untuk(
+            \App\Support\AccessScope::untuk($user),
+            $request->jenis_id
+        )->kartu();
+
         return response()->json(compact(
             'total_orang', 'total_atlet', 'total_pelatih', 'total_wasit',
-            'total_event', 'total_prasarana', 'total_organisasi', 'total_sekolah'
+            'total_event', 'total_prasarana', 'total_organisasi', 'total_sekolah', 'kartu'
         ));
     }
 

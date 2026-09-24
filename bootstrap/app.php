@@ -23,11 +23,12 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
 
         // Security: Single-Session Enforcement & MFA Check
-        // RequireEmail dipasang sesudah RequireMfa: MFA diselesaikan dulu,
-        // baru kelengkapan email diperiksa.
+        // Urutannya: MFA diselesaikan dulu, lalu penggantian password sementara
+        // hasil reset SuperAdmin, baru kelengkapan email diperiksa.
         $middleware->web(append: [
             \Illuminate\Session\Middleware\AuthenticateSession::class,
             \App\Http\Middleware\RequireMfa::class,
+            \App\Http\Middleware\RequirePasswordChange::class,
             \App\Http\Middleware\RequireEmail::class,
         ]);
 
@@ -38,7 +39,9 @@ return Application::configure(basePath: dirname(__DIR__))
             'log-sensitive' => \App\Http\Middleware\LogSensitiveAccess::class,
             'mfa'      => \App\Http\Middleware\RequireMfa::class,
             'email.wajib' => \App\Http\Middleware\RequireEmail::class,
+            'password.wajib' => \App\Http\Middleware\RequirePasswordChange::class,
             'domain.binding' => \App\Http\Middleware\CheckDomainBinding::class,
+            'konteks.publik' => \App\Http\Middleware\TandaiKonteksPublik::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
@@ -50,6 +53,21 @@ return Application::configure(basePath: dirname(__DIR__))
             'recovery_code',
             'cf-turnstile-response',
         ]);
+
+        // Penolakan role (middleware `role:...`) dijelaskan dengan bahasa yang
+        // jelas, bukan pesan bawaan pustaka. Didaftarkan lebih dulu supaya
+        // tidak tertelan penangan generik di bawah.
+        $exceptions->render(function (\Spatie\Permission\Exceptions\UnauthorizedException $e, Request $request) {
+            $pesan = 'Akses ditolak: role akun Anda tidak berwenang membuka halaman atau melakukan tindakan ini.';
+
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json(['message' => $pesan, 'code' => 'ROLE_TIDAK_BERWENANG'], 403);
+            }
+
+            if ($request->user()) {
+                return response()->view('admin.tidak-berwenang', ['pesan' => $pesan], 403);
+            }
+        });
 
         // ISO 27001 — Jangan expose stack trace di API (production)
         $exceptions->render(function (ThrottleRequestsException $e, Request $request) {

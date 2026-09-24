@@ -9,6 +9,8 @@ class JenisController extends Controller
     public function index(Request $r) {
         $q = Jenis::with('peran');
         if ($r->search) $q->where('nama', 'like', "%{$r->search}%");
+        // Akun satu domain hanya menerima domainnya sendiri.
+        if ($jenis = \App\Support\AccessScope::jenisReferensi()) $q->whereKey($jenis);
         return response()->json(
             $r->has('all') ? $q->orderBy('nama')->get() : $q->orderBy('id')->paginate($r->per_page ?? 15)
         );

@@ -96,7 +96,20 @@ class TicketController extends Controller
             abort(404);
         }
 
+        // Nama kegiatan sebagai proyeksi terbatas: kegiatan multi-kontingen
+        // yang boleh diajukan koreksinya belum tentu tampil di daftar event
+        // operasional akun ini.
+        $riwayat->setRelation('event', $this->eventRingkas($riwayat->event_id));
+
         return $riwayat;
+    }
+
+    /** Proyeksi id + nama kegiatan tanpa cakupan akun, hanya untuk ringkasan. */
+    private function eventRingkas($eventId): ?\App\Models\Event
+    {
+        return $eventId
+            ? \App\Models\Event::withoutGlobalScope('tenancy')->withTrashed()->select('id', 'nama')->find($eventId)
+            : null;
     }
 
     public function index(Request $request)
@@ -214,7 +227,7 @@ class TicketController extends Controller
                         ->whereKey($riwayat->orang_id)->value('nama')
                     : null,
                 'event_id' => $riwayat?->event_id,
-                'event_nama' => $riwayat?->event?->nama,
+                'event_nama' => $riwayat ? $this->eventRingkas($riwayat->event_id)?->nama : null,
                 'kontingen_saat_ini' => $riwayat?->kab_kota?->name,
                 'kontingen_diminta' => $ticket->kontingenDiminta?->name,
                 'boleh_buka_event' => $riwayat

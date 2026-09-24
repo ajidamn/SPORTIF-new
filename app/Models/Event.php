@@ -64,10 +64,13 @@ class Event extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
+    /**
+     * Hak mengelola event ini. Aturannya tinggal di satu tempat
+     * ({@see \App\Support\KewenanganEvent::bolehKelola()}).
+     */
     public function isEditableBy(User $user): bool
     {
-        if ($user->hasRole('SuperAdmin')) return true;
-        return $this->created_by === $user->id;
+        return \App\Support\KewenanganEvent::bolehKelola($user, $this);
     }
 
     public function needsApproval(): bool

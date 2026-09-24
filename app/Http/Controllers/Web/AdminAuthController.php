@@ -148,6 +148,10 @@ class AdminAuthController extends Controller
         }
 
         $user->password = Hash::make($request->new_password);
+        // Kewajiban mengganti password sementara hasil reset SuperAdmin selesai
+        // di sini; fitur pendataan terbuka kembali sesudah login berikutnya.
+        $user->must_change_password = false;
+        $user->password_changed_at = now();
         $user->save();
 
         \App\Models\LogSistem::catat('UPDATE', 'User', "Pengguna {$user->name} mengubah kata sandi mereka");

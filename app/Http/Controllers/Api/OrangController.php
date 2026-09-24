@@ -15,12 +15,31 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Intervention\Image\ImageManager;
 use Intervention\Image\Drivers\Gd\Driver;
+use App\Traits\MenjagaCakupan;
 
 class OrangController extends Controller
 {
+    use MenjagaCakupan;
+
     public function index(Request $request)
     {
-        $query = Orang::with(['domisili', 'statusList.jenis', 'statusList.peran', 'statusList.cabor']);
+        // Penyaring hanya mempersempit cakupan akun (TenancyScope). Nilai yang
+        // tidak valid ditolak, tidak pernah ditafsirkan sebagai "semua".
+        $request->validate([
+            'search'      => 'nullable|string|max:100',
+            'jenis_id'    => 'nullable|integer',
+            'peran_id'    => 'nullable|integer',
+            'cabor_id'    => 'nullable|integer',
+            'domisili_id' => 'nullable|integer',
+            'gender'      => 'nullable|in:L,P',
+            'per_page'    => 'nullable|integer|min:1|max:100',
+        ]);
+
+        $query = Orang::with([
+            'domisili',
+            'statusList' => fn ($q) => $this->batasiStatusOrang($q),
+            'statusList.jenis', 'statusList.peran', 'statusList.cabor',
+        ]);
 
         if ($request->search) {
             $query->where(function($q) use ($request) {
@@ -35,26 +54,62 @@ class OrangController extends Controller
         if ($request->gender) {
             $query->where('gender', $request->gender);
         }
-        if ($request->jenis_id) {
-            $query->whereHas('statusList', fn($q) => $q->where('jenis_id', $request->jenis_id));
-        }
-        if ($request->peran_id) {
-            $query->whereHas('statusList', fn($q) => $q->where('peran_id', $request->peran_id));
-        }
-        if ($request->cabor_id) {
-            $query->whereHas('statusList', fn($q) => $q->where('cabor_id', $request->cabor_id));
-        }
-
-        $user = auth()->user();
-        if ($user && $user->kab_kota_id) {
-            $query->where('domisili_id', $user->kab_kota_id);
+        // Domain, peran, dan cabor pada penyaring harus cocok pada BARIS STATUS
+        // YANG SAMA — aturan yang sama dengan TenancyScope. Tiga whereHas
+        // terpisah dulu meloloskan orang yang domainnya cocok di satu status
+        // dan cabornya cocok di status lain.
+        if ($request->jenis_id || $request->peran_id || $request->cabor_id) {
+            $query->whereHas('statusList', function ($q) use ($request) {
+                if ($request->jenis_id) $q->where('jenis_id', $request->jenis_id);
+                if ($request->peran_id) $q->where('peran_id', $request->peran_id);
+                if ($request->cabor_id) $q->where('cabor_id', $request->cabor_id);
+            });
         }
 
-        return response()->json($query->latest()->paginate($request->per_page ?? 15));
+        // Penyaringan wilayah/domain/cabor dikerjakan TenancyScope agar
+        // daftar, total, paginasi, dan ekspor memakai aturan yang sama.
+        $perPage = min(max((int) $request->input('per_page', 15), 1), 100);
+
+        return response()->json($query->latest()->paginate($perPage));
     }
 
     public function store(Request $request)
     {
+        // Formulir mengirim multipart (karena foto), sehingga daftar status
+        // awal datang sebagai teks JSON.
+        if (is_string($request->input('status_items'))) {
+            $terurai = json_decode($request->input('status_items'), true);
+            $request->merge(['status_items' => is_array($terurai) ? $terurai : null]);
+        }
+
+        $request->validate([
+            'status_items'                      => 'nullable|array',
+            'status_items.*.jenis_id'           => 'required|exists:jenis,id',
+            'status_items.*.peran_id'           => 'required|exists:peran,id',
+            'status_items.*.cabor_id'           => 'nullable|exists:cabors,id',
+            'status_items.*.organisasi_id'      => 'nullable|exists:organisasi,id',
+            'status_items.*.skala_id'           => 'nullable|exists:skala,id',
+            'status_items.*.id_sitenor'         => 'nullable|string|max:100',
+            'status_items.*.sertifikat_profesi' => 'nullable|string|max:255',
+        ]);
+
+        $statusAwal = array_values($request->input('status_items') ?? []);
+        $scope = $this->cakupanAkun();
+
+        // Akun berdomain/bercabor hanya melihat orang lewat status dalam
+        // cakupannya. Orang tanpa status akan langsung hilang dari pandangan
+        // pembuatnya — dan dulu justru terlihat oleh akun lain di wilayah yang
+        // sama — jadi status awal diwajibkan dan disimpan dalam satu transaksi.
+        if (($scope->jenisId() !== null || $scope->caborId() !== null) && $statusAwal === []) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'status_items' => ['Isi minimal satu status (domain dan peran' . ($scope->caborId() !== null ? ', beserta cabor akun Anda' : '') . ') pada tab Status Orang sebelum menyimpan.'],
+            ]);
+        }
+
+        foreach ($statusAwal as $i => $item) {
+            $this->pastikanItemStatusSah($item, 'Status baris ' . ($i + 1));
+        }
+
         $data = $request->validate([
             'nik'         => 'nullable|string|max:16',
             'nama'        => 'required|string|max:255',
@@ -87,22 +142,52 @@ class OrangController extends Controller
             $data['foto'] = 'fotos/orang/' . $filename;
         }
 
-        // Security: IDOR Protection
-        if (auth()->user() && auth()->user()->kab_kota_id) {
-            $data['domisili_id'] = auth()->user()->kab_kota_id;
+        // Wilayah di luar cakupan akun ditolak, bukan ditimpa diam-diam,
+        // supaya manipulasi payload benar-benar gagal.
+        $data = $this->terapkanCakupan($data, ['domisili_id' => 'wilayah']);
+
+        try {
+            $orang = \Illuminate\Support\Facades\DB::transaction(function () use ($data, $statusAwal) {
+                $orang = Orang::create($data);
+
+                foreach ($statusAwal as $item) {
+                    $orang->statusList()->create([
+                        'jenis_id'           => $item['jenis_id'],
+                        'peran_id'           => $item['peran_id'],
+                        'cabor_id'           => $item['cabor_id'] ?? null,
+                        'organisasi_id'      => $item['organisasi_id'] ?? null,
+                        'skala_id'           => $item['skala_id'] ?? null,
+                        'id_sitenor'         => $item['id_sitenor'] ?? null,
+                        'sertifikat_profesi' => $item['sertifikat_profesi'] ?? null,
+                        'is_active'          => true,
+                    ]);
+                }
+
+                LogSistem::catat('CREATE', 'Orang', "Menambah data orang: {$orang->nama}", null, $orang->toArray());
+
+                return $orang;
+            });
+        } catch (\Throwable $e) {
+            // Foto yang sudah telanjur ditulis tidak boleh tertinggal tanpa
+            // pemilik bila penyimpanan dibatalkan.
+            if (! empty($data['foto'])) {
+                Storage::disk('public')->delete($data['foto']);
+            }
+            throw $e;
         }
 
-        $orang = Orang::create($data);
-        LogSistem::catat('CREATE', 'Orang', "Menambah data orang: {$orang->nama}", null, $orang->toArray());
-
-        return response()->json($orang->load('domisili'), 201);
+        return response()->json($orang->load(['domisili', 'statusList']), 201);
     }
 
     public function show(Orang $orang)
     {
+        // Berwenang atas orangnya tidak berarti berwenang atas seluruh
+        // relasinya: status dan riwayat di luar cakupan akun tidak dikirim.
         return response()->json($orang->load([
             'domisili',
+            'statusList' => fn ($q) => $this->batasiStatusOrang($q),
             'statusList.jenis', 'statusList.peran', 'statusList.cabor', 'statusList.skala',
+            'riwayatEvent' => fn ($q) => $this->batasiRiwayatOrang($q),
             'riwayatEvent.event', 'riwayatEvent.cabor',
         ]));
     }
@@ -147,10 +232,7 @@ class OrangController extends Controller
             }
         }
 
-        // Security: IDOR Protection
-        if (auth()->user() && auth()->user()->kab_kota_id) {
-            $data['domisili_id'] = auth()->user()->kab_kota_id;
-        }
+        $data = $this->terapkanCakupan($data, ['domisili_id' => 'wilayah']);
 
         $orang->update($data);
         LogSistem::catat('UPDATE', 'Orang', "Mengubah data orang: {$orang->nama}", $old, $orang->toArray());

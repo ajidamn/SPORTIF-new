@@ -57,16 +57,31 @@ trait KontingenRiwayatPolicy
             return false;
         }
 
-        // Akses Event tetap wajib dan selalu diperiksa ulang di backend.
-        if (! Event::whereKey($riwayatEvent->event_id)->exists()) {
-            return false;
-        }
+        $eventTerjangkau = Event::whereKey($riwayatEvent->event_id)->exists();
 
         if ($riwayatEvent->kab_kota_id === null) {
-            return $user->hasRole('Admin Dispora Kab/Kota');
+            if (! $user->hasRole('Admin Dispora Kab/Kota')) {
+                return false;
+            }
+
+            // Data lama tanpa kontingen pada kegiatan multi-kontingen
+            // (terpublikasi, skala di atas Daerah — misalnya POPDA/Porprov)
+            // tetap boleh DIAJUKAN koreksinya oleh Admin Dispora Kab/Kota mana
+            // pun, walau kegiatan itu tidak lagi tampil di daftar event
+            // operasional akunnya (keputusan UAT 24 September 2026: skala tidak
+            // otomatis membuka daftar operasional). Pengecualian ini hanya untuk
+            // pengajuan tiket — yang terbaca hanya nama peserta dan nama
+            // kegiatan, keduanya informasi publik kegiatan terpublikasi — dan
+            // tidak memberi hak melihat detail event maupun mengubah data.
+            return $eventTerjangkau || Event::withoutGlobalScope('tenancy')
+                ->terpublikasi()
+                ->whereKey($riwayatEvent->event_id)
+                ->whereHas('skala', fn ($s) => $s->where('nama', '!=', 'Daerah'))
+                ->exists();
         }
 
-        return $this->riwayatDapatDiakses($riwayatEvent);
+        // Akses Event tetap wajib dan selalu diperiksa ulang di backend.
+        return $eventTerjangkau && $this->riwayatDapatDiakses($riwayatEvent);
     }
 
     /**

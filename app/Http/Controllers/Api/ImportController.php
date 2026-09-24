@@ -12,6 +12,8 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 class ImportController extends Controller
 {
+    use \App\Traits\MenjagaCakupan;
+
     private const BATCH_SIZE = 500;
     private const MAX_ROWS   = 5000;
 
@@ -78,6 +80,15 @@ class ImportController extends Controller
     {
         if (!isset(self::TEMPLATES[$type])) {
             return response()->json(['message' => 'Tipe import tidak valid'], 422);
+        }
+
+        // Impor adalah jalur tulis juga: role yang tidak boleh membuat data
+        // lewat formulir tidak boleh membuatnya lewat berkas.
+        $roleImpor = \App\Support\KewenanganModul::IMPOR[$type] ?? null;
+        if ($roleImpor !== null && ! \App\Support\KewenanganModul::boleh($request->user(), $roleImpor)) {
+            return response()->json([
+                'message' => 'Akses ditolak: role akun Anda tidak berwenang mengimpor data ini.',
+            ], 403);
         }
 
         $request->validate([
@@ -179,8 +190,30 @@ class ImportController extends Controller
 
         $gender = strtoupper(trim((string)($m['gender'] ?? '')));
 
+        $jenisId = $this->lookup($lk['jenis'], $m['jenis'] ?? '');
+        $peranId = $this->lookupPeran($lk, $jenisId, $m['peran'] ?? '');
+        $caborStatusId = $this->lookup($lk['cabor'], $m['cabor'] ?? '');
+
+        // Domain dan cabor status diperiksa SEBELUM record Orang dibuat, agar
+        // baris yang ditolak tidak meninggalkan orang tanpa status.
+        $tolak = $this->tolakDiLuarCakupan($line, compact('nik', 'nama'), $jenisId ?: null, $caborStatusId ?: null);
+        if ($tolak) return $tolak;
+
+        // Akun berdomain atau bercabor hanya dapat melihat orang lewat status
+        // dalam cakupannya. Baris tanpa status yang lengkap akan menghasilkan
+        // orang yang langsung hilang dari pandangan pengimpornya, jadi ditolak.
+        $scope = $this->cakupanAkun();
+        if ($scope->jenisId() !== null || $scope->caborId() !== null) {
+            if (! $jenisId || ! $peranId) {
+                return ['baris' => $line, 'data' => compact('nik', 'nama'), 'alasan' => 'Kolom JENIS dan PERAN wajib diisi sesuai cakupan akun Anda'];
+            }
+            if ($scope->caborId() !== null && (int) $caborStatusId !== $scope->caborId()) {
+                return ['baris' => $line, 'data' => compact('nik', 'nama'), 'alasan' => 'Kolom CABOR wajib diisi dengan cabang olahraga akun Anda'];
+            }
+        }
+
         $domisiliId = $this->lookup($lk['kab_kota'], $m['domisili'] ?? '');
-        if (auth()->user()->kab_kota_id && auth()->user()->kab_kota_id != $domisiliId) {
+        if (! $this->cakupanAkun()->bolehKabKota($domisiliId)) {
             return ['baris' => $line, 'data' => compact('nik','nama'), 'alasan' => 'Tidak dapat mengimport data untuk Kab/Kota lain'];
         }
 
@@ -199,16 +232,14 @@ class ImportController extends Controller
             'gol_darah'   => in_array(strtoupper(trim((string)($m['gol_darah'] ?? ''))), ['A','B','AB','O']) ? strtoupper(trim($m['gol_darah'])) : null,
         ]);
 
-        // Create orang_status if jenis/peran provided
-        $jenisId = $this->lookup($lk['jenis'], $m['jenis'] ?? '');
-        $peranId = $this->lookup($lk['peran'], $m['peran'] ?? '');
-
-        if ($jenisId || $peranId) {
+        // Status dibuat bila domain dan perannya dikenali. Peran dicari di
+        // dalam domainnya sendiri, bukan hanya lewat nama.
+        if ($jenisId && $peranId) {
             OrangStatus::create([
                 'orang_id'      => $orang->id,
                 'jenis_id'      => $jenisId,
                 'peran_id'      => $peranId,
-                'cabor_id'      => $this->lookup($lk['cabor'], $m['cabor'] ?? ''),
+                'cabor_id'      => $caborStatusId,
                 'organisasi_id' => $this->lookup($lk['organisasi'], $m['organisasi'] ?? ''),
                 'skala_id'      => $this->lookup($lk['skala'], $m['skala'] ?? ''),
                 'is_active'     => true,
@@ -224,7 +255,7 @@ class ImportController extends Controller
         if (!$nama) return ['baris' => $line, 'data' => ['nama' => $nama], 'alasan' => 'Nama wajib diisi'];
 
         $lokasiId = $this->lookup($lk['kab_kota'], $m['lokasi'] ?? '');
-        if (auth()->user()->kab_kota_id && auth()->user()->kab_kota_id != $lokasiId) {
+        if (! $this->cakupanAkun()->bolehKabKota($lokasiId)) {
             return ['baris' => $line, 'data' => ['nama' => $nama], 'alasan' => 'Tidak dapat mengimport data untuk Kab/Kota lain'];
         }
 
@@ -232,9 +263,13 @@ class ImportController extends Controller
             return ['baris' => $line, 'data' => ['nama' => $nama], 'alasan' => 'Prasarana dengan nama dan lokasi sama sudah ada'];
         }
 
+        $jenisId = $this->lookup($lk['jenis'], $m['jenis'] ?? '') ?: null;
+        $tolak = $this->tolakDiLuarCakupan($line, ['nama' => $nama], $jenisId);
+        if ($tolak) return $tolak;
+
         Prasarana::create([
             'nama'            => $nama,
-            'jenis_id'        => $this->lookup($lk['jenis'], $m['jenis'] ?? ''),
+            'jenis_id'        => $jenisId,
             'lokasi_id'       => $lokasiId,
             'pengelola'       => trim((string)($m['pengelola'] ?? '')) ?: null,
             'narahubung'      => trim((string)($m['narahubung'] ?? '')) ?: null,
@@ -269,16 +304,37 @@ class ImportController extends Controller
         $status = strtolower(trim((string)($m['status'] ?? 'aktif')));
         if (!in_array($status, ['aktif','selesai','dibatalkan'])) $status = 'aktif';
 
+        $jenisId = $this->lookup($lk['jenis'], $m['jenis'] ?? '') ?: null;
+        $tolak = $this->tolakDiLuarCakupan($line, ['nama' => $nama], $jenisId);
+        if ($tolak) return $tolak;
+
+        // Aturan yang sama dengan formulir Event: pembuatnya tercatat (dan
+        // karenanya menjadi pengelola sah), wilayah mengikuti akun berwilayah,
+        // domain mengikuti akun berdomain, dan event berskala di atas Daerah
+        // buatan akun kab/kota menunggu persetujuan. Sebelumnya impor membuat
+        // event tanpa pembuat dan tanpa wilayah sehingga lolos dari persetujuan
+        // dan tidak dapat dikelola siapa pun selain SuperAdmin.
+        $scope = $this->cakupanAkun();
+        $skalaId = $this->lookup($lk['skala'], $m['skala'] ?? '');
+        $approval = 'approved';
+        if ($scope->kabKotaId() !== null && $skalaId
+            && \App\Models\Skala::whereKey($skalaId)->value('nama') !== 'Daerah') {
+            $approval = 'pending';
+        }
+
         Event::create([
             'nama'             => $nama,
-            'jenis_id'         => $this->lookup($lk['jenis'], $m['jenis'] ?? ''),
-            'skala_id'         => $this->lookup($lk['skala'], $m['skala'] ?? ''),
+            'jenis_id'         => $jenisId ?: $scope->jenisId(),
+            'kab_kota_id'      => $scope->kabKotaId(),
+            'skala_id'         => $skalaId,
             'jenis_event'      => $jenisEvent,
             'penyelenggara'    => $penyelenggara,
             'lokasi_kegiatan'  => trim((string)($m['lokasi_kegiatan'] ?? '')) ?: null,
             'tanggal_mulai'    => $tglMulai,
             'tanggal_selesai'  => $this->parseDate($m['tanggal_selesai'] ?? ''),
             'status'           => $status,
+            'created_by'       => auth()->id(),
+            'approval_status'  => $approval,
         ]);
 
         return true;
@@ -299,9 +355,12 @@ class ImportController extends Controller
         if (!in_array($status, ['Aktif','Non-aktif'])) $status = 'Aktif';
 
         $kabKotaId = $this->lookup($lk['kab_kota'], $m['kab_kota'] ?? '');
-        if (auth()->user()->kab_kota_id && auth()->user()->kab_kota_id != $kabKotaId) {
+        if (! $this->cakupanAkun()->bolehKabKota($kabKotaId)) {
             return ['baris' => $line, 'data' => ['nama' => $nama], 'alasan' => 'Tidak dapat mengimport data untuk Kab/Kota lain'];
         }
+
+        $tolak = $this->tolakDiLuarCakupan($line, ['nama' => $nama], $jenisId ?: null);
+        if ($tolak) return $tolak;
 
         Organisasi::create([
             'nama'             => $nama,
@@ -340,15 +399,20 @@ class ImportController extends Controller
         if (!in_array($posisi, ['prasarana','internal_dinas'])) $posisi = 'internal_dinas';
 
         $kabKotaId = $this->lookup($lk['kab_kota'], $m['kab_kota'] ?? '');
-        if (auth()->user()->kab_kota_id && auth()->user()->kab_kota_id != $kabKotaId) {
+        if (! $this->cakupanAkun()->bolehKabKota($kabKotaId)) {
             return ['baris' => $line, 'data' => ['kode_inventaris' => $kode], 'alasan' => 'Tidak dapat mengimport data untuk Kab/Kota lain'];
         }
+
+        $jenisId = $this->lookup($lk['jenis'], $m['jenis'] ?? '') ?: null;
+        $caborId = $this->lookup($lk['cabor'], $m['cabor'] ?? '') ?: null;
+        $tolak = $this->tolakDiLuarCakupan($line, ['kode_inventaris' => $kode], $jenisId, $caborId);
+        if ($tolak) return $tolak;
 
         Sarana::create([
             'nama_barang'       => $nama,
             'kode_inventaris'   => $kode ?: null,
-            'jenis_id'          => $this->lookup($lk['jenis'], $m['jenis'] ?? ''),
-            'cabor_id'          => $this->lookup($lk['cabor'], $m['cabor'] ?? ''),
+            'jenis_id'          => $jenisId,
+            'cabor_id'          => $caborId,
             'kondisi'           => $kondisi,
             'status'            => $status,
             'posisi_aset'       => $posisi,
@@ -366,11 +430,48 @@ class ImportController extends Controller
 
     // ── Helpers ────────────────────────────────────────────
 
+    /**
+     * Menolak satu baris impor yang domain atau cabornya di luar cakupan akun.
+     *
+     * Dimensi wilayah sudah diperiksa masing-masing handler sejak awal; yang
+     * ditambahkan di sini adalah domain dan cabor, supaya impor tidak menjadi
+     * pintu belakang bagi akun bidang dan akun cabor.
+     *
+     * @param  array<string, mixed>  $data  ringkasan baris untuk laporan galat
+     * @return array{baris: int, data: array, alasan: string}|null
+     */
+    private function tolakDiLuarCakupan(int $line, array $data, ?int $jenisId = null, ?int $caborId = null): ?array
+    {
+        $scope = $this->cakupanAkun();
+
+        if ($jenisId !== null && ! $scope->bolehJenis($jenisId)) {
+            return ['baris' => $line, 'data' => $data, 'alasan' => 'Domain/bidang baris ini berada di luar cakupan akun Anda'];
+        }
+
+        if ($caborId !== null && ! $scope->bolehCabor($caborId)) {
+            return ['baris' => $line, 'data' => $data, 'alasan' => 'Cabang olahraga baris ini berada di luar cakupan akun Anda'];
+        }
+
+        return null;
+    }
+
     private function buildLookups(): array
     {
-        return \Illuminate\Support\Facades\Cache::remember('import_lookups', 60, function() {
-            $norm = fn($col) => $col->mapWithKeys(fn($id, $name) => [strtolower(trim($name)) => $id])->toArray();
+        // Tidak di-cache: organisasi, prasarana, dan sekolah di bawah ini
+        // disaring TenancyScope milik akun yang sedang mengimpor. Cache dengan
+        // kunci bersama dulu membuat akun berikutnya memakai hasil saringan
+        // akun lain.
+        $norm = fn($col) => $col->mapWithKeys(fn($id, $name) => [strtolower(trim($name)) => $id])->toArray();
+
+        // Nama peran tidak unik lintas domain ("Atlet" ada di Olahraga
+        // Prestasi dan Olahraga Masyarakat), jadi kuncinya menyertakan domain.
+        $peranPerJenis = Peran::get(['id', 'jenis_id', 'nama'])
+            ->mapWithKeys(fn($p) => [$p->jenis_id . '|' . strtolower(trim($p->nama)) => $p->id])
+            ->toArray();
+
+        return (function () use ($norm, $peranPerJenis) {
             return [
+                'peran_per_jenis' => $peranPerJenis,
                 'kab_kota'    => $norm(KabKota::pluck('id', 'name')),
                 'jenis'       => $norm(Jenis::pluck('id', 'nama')),
                 'peran'       => $norm(Peran::pluck('id', 'nama')),
@@ -382,7 +483,7 @@ class ImportController extends Controller
                 'jenis_ekskul'  => $norm(JenisEkstrakurikuler::pluck('id', 'nama')),
                 'role'          => $norm(\Spatie\Permission\Models\Role::pluck('id', 'name')),
             ];
-        });
+        })();
     }
 
     private function importJenisEkstrakurikuler(array $m, int $line, array $lk): true|array
@@ -416,7 +517,7 @@ class ImportController extends Controller
         if (!$kabKotaId) return ['baris' => $line, 'data' => ['nama' => $nama], 'alasan' => 'Kab/Kota tidak valid atau kosong'];
 
         // Enforce tenancy jika bukan superadmin
-        if (auth()->user()->kab_kota_id && auth()->user()->kab_kota_id != $kabKotaId) {
+        if (! $this->cakupanAkun()->bolehKabKota($kabKotaId)) {
             return ['baris' => $line, 'data' => ['nama' => $nama], 'alasan' => 'Tidak dapat mengimport data untuk Kab/Kota lain'];
         }
 
@@ -514,6 +615,16 @@ class ImportController extends Controller
         ]);
 
         return true;
+    }
+
+    /** Peran dicari di dalam domainnya; nama peran tidak unik lintas domain. */
+    private function lookupPeran(array $lk, ?int $jenisId, ?string $value): ?int
+    {
+        if (! $jenisId || ! $value || ! trim((string) $value)) {
+            return null;
+        }
+
+        return $lk['peran_per_jenis'][$jenisId . '|' . strtolower(trim((string) $value))] ?? null;
     }
 
     private function lookup(array $table, ?string $value): ?int

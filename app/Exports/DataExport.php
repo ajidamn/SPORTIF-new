@@ -9,6 +9,8 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 class DataExport implements FromCollection, WithHeadings, WithStyles, ShouldAutoSize
 {
+    use \App\Traits\MenjagaCakupan;
+
     private string $type;
     private array $filters;
 
@@ -68,12 +70,24 @@ class DataExport implements FromCollection, WithHeadings, WithStyles, ShouldAuto
 
     private function orang(): Collection
     {
-        $q = Orang::with(['domisili','statusList.jenis','statusList.peran','statusList.cabor']);
+        // Kolom jenis/peran/cabor disusun dari relasi status, jadi relasinya
+        // dibatasi cakupan akun seperti pada daftar dan detail.
+        $q = Orang::with([
+            'domisili',
+            'statusList' => fn ($sq) => $this->batasiStatusOrang($sq),
+            'statusList.jenis', 'statusList.peran', 'statusList.cabor',
+        ]);
         if (!empty($this->filters['domisili_id'])) $q->where('domisili_id', $this->filters['domisili_id']);
         if (!empty($this->filters['gender']))      $q->where('gender', $this->filters['gender']);
-        if (!empty($this->filters['jenis_id']))    $q->whereHas('statusList', fn($sq) => $sq->where('jenis_id', $this->filters['jenis_id']));
-        if (!empty($this->filters['peran_id']))    $q->whereHas('statusList', fn($sq) => $sq->where('peran_id', $this->filters['peran_id']));
-        if (!empty($this->filters['cabor_id']))    $q->whereHas('statusList', fn($sq) => $sq->where('cabor_id', $this->filters['cabor_id']));
+        // Domain, peran, dan cabor penyaring dicocokkan pada baris status yang
+        // sama — aturan yang sama dengan daftar Data Orang.
+        if (!empty($this->filters['jenis_id']) || !empty($this->filters['peran_id']) || !empty($this->filters['cabor_id'])) {
+            $q->whereHas('statusList', function ($sq) {
+                if (!empty($this->filters['jenis_id'])) $sq->where('jenis_id', $this->filters['jenis_id']);
+                if (!empty($this->filters['peran_id'])) $sq->where('peran_id', $this->filters['peran_id']);
+                if (!empty($this->filters['cabor_id'])) $sq->where('cabor_id', $this->filters['cabor_id']);
+            });
+        }
 
         return $q->limit(10000)->get()->map(fn($o) => [
             $o->id, $o->nik, $o->nama, $o->tgl_lahir?->format('Y-m-d'), $o->gender,

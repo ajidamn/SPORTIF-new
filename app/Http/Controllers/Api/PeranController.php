@@ -9,6 +9,8 @@ class PeranController extends Controller
     public function index(Request $r) {
         $q = Peran::with('jenis');
         if ($r->jenis_id) $q->where('jenis_id', $r->jenis_id);
+        // Akun satu domain hanya menerima peran domainnya sendiri.
+        if ($jenis = \App\Support\AccessScope::jenisReferensi()) $q->where('jenis_id', $jenis);
         if ($r->search) $q->where('nama', 'like', "%{$r->search}%");
         return response()->json(
             $r->has('all') ? $q->orderBy('nama')->get() : $q->orderBy('id')->paginate($r->per_page ?? 15)

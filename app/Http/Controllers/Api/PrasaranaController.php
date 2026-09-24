@@ -16,10 +16,28 @@ use Illuminate\Support\Facades\Storage;
 
 class PrasaranaController extends Controller
 {
+    use \App\Traits\MenjagaCakupan;
+
     // ── Index (admin & public) ───────────────────────────────
 
+    /**
+     * Daftar prasarana DALAM CAKUPAN akun (data internal, termasuk narahubung).
+     * Dipakai formulir kelola dan dropdown modul lain. Katalog lintas cakupan
+     * memakai katalogIndex dengan kolom eksplisit.
+     */
     public function index(Request $r)
     {
+        $r->validate([
+            'search'    => 'nullable|string|max:100',
+            'lokasi_id' => 'nullable|integer',
+            'jenis_id'  => 'nullable|integer',
+            'cabor_id'  => 'nullable|integer',
+            'pengelola' => 'nullable|string|max:100',
+            'kategori'  => 'nullable|string|max:255',
+            'standar'   => 'nullable|string|max:100',
+            'per_page'  => 'nullable|integer|min:1|max:100',
+        ]);
+
         $q = Prasarana::with(['lokasi', 'cabors', 'fasilitas', 'fotos']);
         if ($r->search)     $q->where('nama', 'like', "%{$r->search}%");
         if ($r->lokasi_id)  $q->where('lokasi_id', $r->lokasi_id);
@@ -102,22 +120,160 @@ class PrasaranaController extends Controller
      */
     public function publicShow(int $id)
     {
-        $p = Prasarana::with([
+        $p = $this->cariUntukKatalog($id);
+
+        if (!$p) {
+            return response()->json(['message' => 'Prasarana tidak ditemukan.'], 404);
+        }
+
+        return response()->json($this->payloadPublik($p));
+    }
+
+    // ── Katalog lintas cakupan (akun yang masuk) ──────────────
+
+    /**
+     * Kolom informasi umum venue. Satu daftar untuk daftar katalog, detail
+     * katalog, dan detail publik — narahubung, teleponnya, dan kolom internal
+     * lain tidak pernah ada di sini.
+     */
+    private const KOLOM_KATALOG = [
+        'id', 'jenis_id', 'lokasi_id', 'nama', 'kategori', 'standar',
+        'pengelola', 'alamat', 'kapasitas', 'keterangan', 'latitude', 'longitude',
+    ];
+
+    /**
+     * Satu prasarana untuk katalog/publik, tanpa TenancyScope.
+     *
+     * Pelepasan scope terbatas pada query ini saja — bukan global — dan
+     * hasilnya selalu disusun ulang lewat payloadPublik().
+     */
+    private function cariUntukKatalog(int $id): ?Prasarana
+    {
+        return Prasarana::withoutGlobalScope('tenancy')
+            ->with([
                 'lokasi:id,name',
                 'jenis:id,nama',
                 'cabors:id,nama',
                 'fasilitas:id,prasarana_id,nama,jumlah,kondisi,keterangan',
                 'fotos:id,prasarana_id,foto,deskripsi',
             ])
-            ->find($id, [
-                'id', 'jenis_id', 'lokasi_id', 'nama', 'kategori', 'standar',
-                'pengelola', 'alamat', 'kapasitas', 'keterangan', 'latitude', 'longitude',
-            ]);
+            ->find($id, self::KOLOM_KATALOG);
+    }
 
-        if (!$p) {
+    /**
+     * Hak tulis per prasarana untuk akun yang sedang masuk: role pengelola
+     * prasarana, bukan role baca-saja, dan prasarana berada dalam cakupan
+     * TULIS akun (TenancyScope). Katalog lintas cakupan tidak mengubah ini.
+     *
+     * @param  array<int, int>  $ids
+     * @return array<int, true>  id => true untuk yang boleh dikelola
+     */
+    private function idDapatDikelola(array $ids): array
+    {
+        $user = auth()->user();
+
+        if ($ids === []
+            || \App\Support\KewenanganModul::hanyaBaca($user)
+            || ! \App\Support\KewenanganModul::boleh($user, \App\Support\KewenanganModul::KELOLA_PRASARANA)) {
+            return [];
+        }
+
+        return Prasarana::whereIn('id', $ids)->pluck('id')
+            ->mapWithKeys(fn ($id) => [(int) $id => true])->all();
+    }
+
+    /**
+     * Katalog prasarana Jawa Timur untuk akun yang masuk — baca saja, lintas
+     * domain/cabor/wilayah.
+     *
+     * Penyaring di sini adalah penelusuran katalog, bukan cakupan data, jadi
+     * boleh memilih domain/cabor/wilayah mana pun dan "Reset" kembali ke
+     * seluruh katalog. Hak tulis tetap diputuskan per baris lewat
+     * `dapat_dikelola` dan ditegakkan pada endpoint tulis yang ter-scope.
+     */
+    public function katalogIndex(Request $r)
+    {
+        $r->validate([
+            'search'    => 'nullable|string|max:100',
+            'jenis_id'  => 'nullable|integer',
+            'cabor_id'  => 'nullable|integer',
+            'lokasi_id' => 'nullable|integer',
+            'pengelola' => 'nullable|string|in:Pemerintah Kabupaten/Kota,Pemerintah Provinsi,Swasta,BUMN/BUMD,Kepolisian,Militer',
+            'kategori'  => 'nullable|string|max:255',
+            'standar'   => 'nullable|string|in:Belum di Standarisasi,Regional,Nasional,Internasional',
+            'kelolaan'  => 'nullable|in:0,1',
+            'per_page'  => 'nullable|integer|min:1|max:100',
+        ]);
+
+        $q = Prasarana::withoutGlobalScope('tenancy')
+            ->with(['lokasi:id,name', 'jenis:id,nama', 'cabors:id,nama', 'fotos:id,prasarana_id,foto'])
+            ->select(self::KOLOM_KATALOG);
+
+        if ($r->filled('search')) {
+            $kata = $r->search;
+            $q->where(fn ($w) => $w->where('nama', 'like', "%{$kata}%")->orWhere('alamat', 'like', "%{$kata}%"));
+        }
+        if ($r->filled('jenis_id'))  $q->where('jenis_id', (int) $r->jenis_id);
+        if ($r->filled('lokasi_id')) $q->where('lokasi_id', (int) $r->lokasi_id);
+        if ($r->filled('pengelola')) $q->where('pengelola', $r->pengelola);
+        if ($r->filled('kategori'))  $q->where('kategori', $r->kategori);
+        if ($r->filled('standar'))   $q->where('standar', $r->standar);
+        if ($r->filled('cabor_id')) {
+            $q->whereHas('cabors', fn ($x) => $x->where('cabors.id', (int) $r->cabor_id));
+        }
+
+        // "Hanya yang dapat saya kelola": dipersempit ke cakupan tulis akun.
+        if ($r->input('kelolaan') === '1') {
+            $user = $r->user();
+            if (\App\Support\KewenanganModul::hanyaBaca($user)
+                || ! \App\Support\KewenanganModul::boleh($user, \App\Support\KewenanganModul::KELOLA_PRASARANA)) {
+                $q->whereRaw('1 = 0');
+            } else {
+                $q->whereIn('prasarana.id', Prasarana::query()->select('prasarana.id'));
+            }
+        }
+
+        $halaman = $q->orderBy('nama')->paginate((int) $r->input('per_page', 15));
+        $kelola = $this->idDapatDikelola($halaman->getCollection()->pluck('id')->map(fn ($id) => (int) $id)->all());
+
+        $halaman->setCollection($halaman->getCollection()->map(function (Prasarana $p) use ($kelola) {
+            $foto = $p->fotos->first();
+
+            return [
+                'id'             => $p->id,
+                'nama'           => $p->nama,
+                'kategori'       => $p->kategori,
+                'standar'        => $p->standar,
+                'pengelola'      => $p->pengelola,
+                'kapasitas'      => $p->kapasitas,
+                'lokasi'         => $p->lokasi ? ['id' => $p->lokasi->id, 'name' => $p->lokasi->name] : null,
+                'bidang'         => $p->jenis->nama ?? null,
+                'cabors'         => $p->cabors->map(fn ($c) => ['id' => $c->id, 'nama' => $c->nama])->values(),
+                'foto'           => $foto ? asset('storage/' . $foto->foto) : null,
+                'dapat_dikelola' => isset($kelola[(int) $p->id]),
+            ];
+        }));
+
+        return response()->json($halaman);
+    }
+
+    /** Detail katalog: informasi umum yang sama dengan detail publik. */
+    public function katalogShow(int $id)
+    {
+        $p = $this->cariUntukKatalog($id);
+
+        if (! $p) {
             return response()->json(['message' => 'Prasarana tidak ditemukan.'], 404);
         }
 
+        return response()->json($this->payloadPublik($p) + [
+            'dapat_dikelola' => isset($this->idDapatDikelola([(int) $p->id])[(int) $p->id]),
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private function payloadPublik(Prasarana $p): array
+    {
         $lat = $p->latitude !== null ? (float) $p->latitude : null;
         $lng = $p->longitude !== null ? (float) $p->longitude : null;
 
@@ -126,7 +282,7 @@ class PrasaranaController extends Controller
         $koordinatSah = $lat !== null && $lng !== null
             && $lat >= -12 && $lat <= 7 && $lng >= 94 && $lng <= 142;
 
-        return response()->json([
+        return [
             'id'        => $p->id,
             'nama'      => $p->nama,
             'kategori'  => $p->kategori,
@@ -150,7 +306,7 @@ class PrasaranaController extends Controller
                 'url'       => asset('storage/' . $f->foto),
                 'deskripsi' => $f->deskripsi,
             ])->values(),
-        ]);
+        ];
     }
     // ── Show ─────────────────────────────────────────────────
 
@@ -167,9 +323,10 @@ class PrasaranaController extends Controller
     {
         $data = $this->validatePrasarana($request);
 
-        // Security: IDOR Protection
-        if (auth()->user() && auth()->user()->kab_kota_id) {
-            $data['lokasi_id'] = auth()->user()->kab_kota_id;
+        // Nilai di luar cakupan ditolak, bukan ditimpa diam-diam.
+        $data = $this->terapkanCakupan($data, ['lokasi_id' => 'wilayah', 'jenis_id' => 'jenis']);
+        foreach ((array) $request->input('cabor_ids', []) as $caborId) {
+            $this->pastikanCaborDalamCakupan($caborId);
         }
 
         DB::beginTransaction();
@@ -202,9 +359,10 @@ class PrasaranaController extends Controller
     {
         $data = $this->validatePrasarana($request);
 
-        // Security: IDOR Protection
-        if (auth()->user() && auth()->user()->kab_kota_id) {
-            $data['lokasi_id'] = auth()->user()->kab_kota_id;
+        // Nilai di luar cakupan ditolak, bukan ditimpa diam-diam.
+        $data = $this->terapkanCakupan($data, ['lokasi_id' => 'wilayah', 'jenis_id' => 'jenis']);
+        foreach ((array) $request->input('cabor_ids', []) as $caborId) {
+            $this->pastikanCaborDalamCakupan($caborId);
         }
 
         DB::beginTransaction();

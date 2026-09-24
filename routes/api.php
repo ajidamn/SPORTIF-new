@@ -12,12 +12,16 @@ use App\Http\Controllers\Api;
 // 'email.wajib' menutup API pendataan selama Admin Dispora Kab/Kota belum
 // mengisi email. Endpoint penyimpanan email sendiri dikecualikan di dalam
 // middleware-nya supaya tetap dapat dipanggil dari halaman Pengaturan.
-Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'domain.binding', 'email.wajib'])->group(function () {
+Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'password.wajib', 'domain.binding', 'email.wajib'])->group(function () {
 
     // ══════════════════════════════════════════════════════════
     //  PROFIL — Semua user bisa update profil sendiri
     // ══════════════════════════════════════════════════════════
     Route::put('profile/email', [Api\ProfileController::class, 'updateEmail']);
+
+    // Cakupan akun sendiri — dipakai antarmuka untuk mengunci dropdown pada
+    // dimensi yang memang terkunci. Tidak pernah menggantikan penegakan backend.
+    Route::get('cakupan-akun', [Api\CakupanAkunController::class, 'show']);
 
     // ══════════════════════════════════════════════════════════
     //  SEMUA ROLE — READ (GET) diizinkan untuk semua
@@ -48,6 +52,9 @@ Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'do
 
     // ── Event ────────────────────────────────────────────────
     Route::get('events', [Api\EventController::class, 'index']);
+    // Event yang boleh DIKELOLA akun (dropdown Riwayat Event pada Data Orang).
+    // Didaftarkan sebelum events/{event} agar tidak tertelan route model binding.
+    Route::get('events/dapat-dikelola', [Api\EventController::class, 'dapatDikelola']);
     Route::get('events/{event}', [Api\EventController::class, 'show']);
     Route::get('events/cabor-by-jenis/{jenisId}', [Api\EventController::class, 'caborByJenis']);
     Route::get('events/{event}/riwayat', [Api\EventController::class, 'riwayat']);
@@ -79,8 +86,14 @@ Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'do
 
     // ── Prasarana ────────────────────────────────────────────
     Route::get('prasarana', [Api\PrasaranaController::class, 'index']);
+    // Katalog baca saja lintas domain/cabor/wilayah dengan kolom eksplisit
+    // (tanpa narahubung/telepon). Hak tulis tetap lewat endpoint ter-scope.
+    Route::get('prasarana/katalog', [Api\PrasaranaController::class, 'katalogIndex']);
+    Route::get('prasarana/katalog/{id}', [Api\PrasaranaController::class, 'katalogShow'])->whereNumber('id');
     Route::get('prasarana/{prasarana}', [Api\PrasaranaController::class, 'show']);
-    Route::middleware('readonly')->group(function () {
+    // Hak tulis prasarana (termasuk foto dan fasilitas) hanya untuk role yang
+    // ditetapkan; wilayah/domain tetap dijaga cakupan akun di controller.
+    Route::middleware(['readonly', \App\Support\KewenanganModul::middleware(\App\Support\KewenanganModul::KELOLA_PRASARANA)])->group(function () {
         Route::post('prasarana', [Api\PrasaranaController::class, 'store']);
         Route::put('prasarana/{prasarana}', [Api\PrasaranaController::class, 'update']);
         Route::delete('prasarana/{prasarana}', [Api\PrasaranaController::class, 'destroy']);
@@ -103,7 +116,7 @@ Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'do
     // ── Organisasi ───────────────────────────────────────────
     Route::get('organisasi', [Api\OrganisasiController::class, 'index']);
     Route::get('organisasi/{organisasi}', [Api\OrganisasiController::class, 'show']);
-    Route::middleware('readonly')->group(function () {
+    Route::middleware(['readonly', \App\Support\KewenanganModul::middleware(array_merge(\App\Support\KewenanganModul::KELOLA_ORGANISASI, \App\Support\KewenanganModul::ORGANISASI_TERTUGAS))])->group(function () {
         Route::post('organisasi', [Api\OrganisasiController::class, 'store']);
         Route::put('organisasi/{organisasi}', [Api\OrganisasiController::class, 'update']);
         Route::delete('organisasi/{organisasi}', [Api\OrganisasiController::class, 'destroy']);
@@ -119,7 +132,7 @@ Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'do
     // Master Jenis Ekstrakurikuler (GET terbuka untuk dropdown)
     Route::get('jenis-ekstrakurikuler', [Api\EkstrakurikulerController::class, 'jenisIndex']);
     Route::get('jenis-ekstrakurikuler/{jenisEkstrakurikuler}', [Api\EkstrakurikulerController::class, 'jenisShow']);
-    Route::middleware('role:SuperAdmin|Admin Dispora Provinsi')->group(function () {
+    Route::middleware(\App\Support\KewenanganModul::middleware(\App\Support\KewenanganModul::KELOLA_MASTER))->group(function () {
         Route::post('jenis-ekstrakurikuler', [Api\EkstrakurikulerController::class, 'jenisStore']);
         Route::put('jenis-ekstrakurikuler/{jenisEkstrakurikuler}', [Api\EkstrakurikulerController::class, 'jenisUpdate']);
         Route::delete('jenis-ekstrakurikuler/{jenisEkstrakurikuler}', [Api\EkstrakurikulerController::class, 'jenisDestroy']);
@@ -170,7 +183,7 @@ Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'do
     Route::get('skala', [Api\SkalaController::class, 'index']);
     Route::get('skala/{skala}', [Api\SkalaController::class, 'show']);
 
-    Route::middleware('role:SuperAdmin|Admin Dispora Provinsi')->group(function () {
+    Route::middleware(\App\Support\KewenanganModul::middleware(\App\Support\KewenanganModul::KELOLA_MASTER))->group(function () {
         Route::post('cabor', [Api\CaborController::class, 'store']);
         Route::put('cabor/{cabor}', [Api\CaborController::class, 'update']);
         Route::delete('cabor/{cabor}', [Api\CaborController::class, 'destroy']);
@@ -217,6 +230,12 @@ Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'do
     // ══════════════════════════════════════════════════════════
 
     Route::middleware('role:SuperAdmin')->group(function () {
+        // Daftar role dibaca dari tabel `roles`, bukan dari konstanta di Blade,
+        // supaya formulir tidak pernah menawarkan role yang tidak terdaftar.
+        Route::get('roles', [Api\RoleController::class, 'index']);
+        // Pencarian organisasi yang sah ditugaskan kepada role/cakupan yang
+        // sedang diisi pada formulir User & Role.
+        Route::get('penugasan-organisasi/kandidat', [Api\UserController::class, 'kandidatOrganisasi']);
         Route::apiResource('users', Api\UserController::class);
         Route::get('log-sistem', [Api\LogSistemController::class, 'index']);
         Route::post('{model}/{id}/restore', [Api\RestoreController::class, 'restore']);
@@ -237,7 +256,7 @@ Route::prefix('v1')->middleware(['auth:sanctum,web', 'throttle:60,1', 'mfa', 'do
 });
 
 // ── Public API (tanpa auth) — ISO 27001: Rate-limited ────────
-Route::prefix('v1/public')->middleware(['throttle:60,1'])->group(function () {
+Route::prefix('v1/public')->middleware(['throttle:60,1', 'konteks.publik'])->group(function () {
     Route::get('pengumuman', [Api\PengumumanController::class, 'publicIndex']);
 
     // Orang — listing + summary + detail
@@ -258,7 +277,11 @@ Route::prefix('v1/public')->middleware(['throttle:60,1'])->group(function () {
 
     // Event publik (kalender + detail)
     Route::get('events',                     [Api\EventController::class, 'publicIndex']);
-    Route::get('events/{event}/riwayat',     [Api\EventController::class, 'riwayat']);
+    // Detail UMUM dan hasil publik untuk kalender. Keduanya memakai method
+    // publik tersendiri (hanya kegiatan terpublikasi, kolom eksplisit) —
+    // bukan method detail/peserta admin.
+    Route::get('events/{id}',                [Api\EventController::class, 'publicShow'])->whereNumber('id');
+    Route::get('events/{id}/riwayat',        [Api\EventController::class, 'publicRiwayat'])->whereNumber('id');
 
     // Organisasi publik
     Route::get('organisasi',                 [Api\OrganisasiController::class, 'publicIndex']);

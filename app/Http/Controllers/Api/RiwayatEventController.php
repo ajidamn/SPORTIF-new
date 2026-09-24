@@ -7,6 +7,7 @@ use App\Models\Event;
 use App\Models\LogSistem;
 use App\Models\Orang;
 use App\Models\RiwayatEvent;
+use App\Support\KewenanganEvent;
 use App\Support\ModeKegiatan;
 use App\Traits\KeikutsertaanEventPolicy;
 use App\Traits\KontingenRiwayatPolicy;
@@ -17,6 +18,7 @@ class RiwayatEventController extends Controller
 {
     use KeikutsertaanEventPolicy;
     use KontingenRiwayatPolicy;
+    use \App\Traits\MenjagaCakupan;
 
     /**
      * Ownership check for a riwayat that is addressed directly by id.
@@ -49,9 +51,63 @@ class RiwayatEventController extends Controller
             return;
         }
 
-        if (! Event::whereKey($eventId)->exists()) {
+        if (! KewenanganEvent::terlihat(auth()->user(), (int) $eventId)) {
             abort(403, 'Unauthorized access to this event.');
         }
+    }
+
+    /**
+     * Event tujuan penulisan keikutsertaan: harus terlihat DAN boleh dikelola
+     * akun. Hak membaca event, maupun hak mengedit profil orang, tidak pernah
+     * cukup untuk menulis peserta, nomor/kategori, atau hasil.
+     */
+    protected function authorizeEventKelola($eventId): Event
+    {
+        $this->authorizeEventAccess($eventId);
+
+        $event = Event::findOrFail($eventId);
+
+        if (! KewenanganEvent::bolehKelola(auth()->user(), $event)) {
+            abort(403, KewenanganEvent::PESAN_BUKAN_PENGELOLA);
+        }
+
+        return $event;
+    }
+
+    /**
+     * Hanya kontingen yang berubah pada permintaan edit ini — field lain tidak
+     * dikirim, atau dikirim dengan nilai yang sama dengan yang tersimpan.
+     */
+    private function hanyaKontingenBerubah(RiwayatEvent $riwayat, array $data): bool
+    {
+        if (! array_key_exists('kab_kota_id', $data)) {
+            return false;
+        }
+
+        foreach ($data as $kolom => $nilai) {
+            if ($kolom === 'kab_kota_id') {
+                continue;
+            }
+
+            $lama = $riwayat->getAttribute($kolom);
+
+            if ($kolom === 'tanggal') {
+                $lama = $lama ? $lama->format('Y-m-d') : null;
+                $nilai = $nilai ? date('Y-m-d', strtotime((string) $nilai)) : null;
+            } elseif ($kolom === 'kategori') {
+                $lama = $this->normalkanPengelompokan($lama);
+                $nilai = $this->normalkanPengelompokan($nilai);
+            } elseif ($kolom === 'medali') {
+                $lama = $lama === '-' ? null : $lama;
+                $nilai = $nilai === '-' ? null : $nilai;
+            }
+
+            if ((string) ($lama ?? '') !== (string) ($nilai ?? '')) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -59,12 +115,39 @@ class RiwayatEventController extends Controller
      */
     public function indexByOrang(Orang $orang)
     {
-        $riwayat = $orang->riwayatEvent()
-            ->with(['event:id,nama,jenis_event,status', 'cabor:id,nama', 'pelatih:id,nama'])
+        // Riwayat dibaca menurut kewenangan atas orangnya (route binding
+        // ter-scope) dan dibatasi cabor cakupan akun, sama seperti detail
+        // orang dan daftar peserta event.
+        $riwayat = $this->batasiRiwayatOrang($orang->riwayatEvent())
+            ->with(['cabor:id,nama', 'pelatih:id,nama'])
             ->orderBy('tanggal', 'desc')
             ->get();
 
-        return response()->json($riwayat);
+        // Nama event diproyeksikan terbatas supaya riwayat pada event yang
+        // tidak terlihat di modul operasional tetap terbaca (baca saja), tanpa
+        // membuka detail event itu.
+        $event = Event::withoutGlobalScope('tenancy')->withTrashed()
+            ->whereIn('id', $riwayat->pluck('event_id')->unique())
+            ->get(['id', 'nama', 'jenis_event', 'status', 'tahun', 'created_by'])
+            ->keyBy('id');
+
+        $user = auth()->user();
+        $kelola = [];
+
+        return response()->json($riwayat->map(function (RiwayatEvent $r) use ($event, $user, &$kelola) {
+            $e = $event->get($r->event_id);
+            if ($e && ! array_key_exists($e->id, $kelola)) {
+                $kelola[$e->id] = KewenanganEvent::bolehKelola($user, $e);
+            }
+
+            $baris = $r->toArray();
+            $baris['event'] = $e ? $e->only(['id', 'nama', 'jenis_event', 'status', 'tahun']) : null;
+            // Orang sudah terjangkau (route binding), jadi hak tulis baris ini
+            // tinggal ditentukan hak kelola event-nya.
+            $baris['dapat_dikelola'] = $e ? $kelola[$e->id] : false;
+
+            return $baris;
+        })->values());
     }
 
     /**
@@ -94,7 +177,7 @@ class RiwayatEventController extends Controller
         $eventItem = [];
 
         foreach ($request->items as $index => $item) {
-            $this->authorizeEventAccess($item['event_id'] ?? null);
+            $this->authorizeEventKelola($item['event_id'] ?? null);
             $kontingen[$index] = $this->resolveKontingenForCreate($item);
 
             // Aturan yang sama dengan jalur massal: nilai pengelompokan
@@ -140,8 +223,21 @@ class RiwayatEventController extends Controller
             $this->kunciEvent(array_map(fn ($i) => (int) $i['event_id'], $request->items));
 
             // Diperiksa di dalam kunci supaya permintaan bersamaan tidak
-            // menyelinap di antara pemeriksaan dan penulisan.
+            // menyelinap di antara pemeriksaan dan penulisan — termasuk
+            // perubahan daftar cabor event yang disimpan bersamaan.
             foreach ($request->items as $index => $item) {
+                $galatCabor = $this->periksaCaborUntukEvent(
+                    $eventItem[$index]->fresh(),
+                    isset($item['cabor_id']) ? (int) $item['cabor_id'] : null,
+                    'Baris ' . ($index + 1)
+                );
+
+                if ($galatCabor !== null) {
+                    DB::rollBack();
+
+                    return response()->json(['message' => $galatCabor], 422);
+                }
+
                 $bentrok = $this->keikutsertaanSudahAda(
                     (int) $item['event_id'],
                     [$orang->id],
@@ -205,12 +301,26 @@ class RiwayatEventController extends Controller
             'keterangan' => 'nullable|string',
         ]);
 
-        // Hanya diperiksa saat riwayat benar-benar berpindah event. Tanpa
-        // event_id, atau dengan event_id yang sama seperti nilai tersimpan,
-        // riwayat tetap pada event lama dan tidak ada pembatasan tambahan.
+        // Hak tulis keikutsertaan: hak kelola event asal DAN kewenangan atas
+        // orangnya (sudah dipastikan di atas). Satu-satunya pengecualian adalah
+        // koreksi kontingen hasil aduan oleh role yang ditetapkan, dan hanya
+        // bila yang berubah memang kontingennya saja.
+        $user = auth()->user();
+        if (! KewenanganEvent::bolehKelolaRiwayat($user, $riwayatEvent)) {
+            $koreksiSah = KewenanganEvent::bolehKoreksiKontingen($user, $riwayatEvent)
+                && $this->hanyaKontingenBerubah($riwayatEvent, $data);
+
+            if (! $koreksiSah) {
+                abort(403, KewenanganEvent::PESAN_BUKAN_PENGELOLA);
+            }
+        }
+
+        // Memindahkan riwayat ke event lain memerlukan hak kelola pada event
+        // TUJUAN juga. Tanpa event_id, atau dengan event_id yang sama seperti
+        // nilai tersimpan, riwayat tetap pada event lama.
         $eventTujuan = $data['event_id'] ?? null;
         if ($eventTujuan !== null && (int) $eventTujuan !== (int) $riwayatEvent->event_id) {
-            $this->authorizeEventAccess($eventTujuan);
+            $this->authorizeEventKelola($eventTujuan);
         }
 
         $this->authorizeKontingenChange($riwayatEvent, $data);
@@ -260,6 +370,21 @@ class RiwayatEventController extends Controller
             if ($identitasBerubah) {
                 $this->kunciEvent([$eventTujuanId, $eventLamaId]);
 
+                if ($caborTujuan !== null) {
+                    $galatCabor = $this->periksaCaborUntukEvent(
+                        $eventTujuanModel->fresh(),
+                        $caborTujuan,
+                        null,
+                        array_key_exists('cabor_id', $data)
+                    );
+
+                    if ($galatCabor !== null) {
+                        DB::rollBack();
+
+                        return response()->json(['message' => $galatCabor], 422);
+                    }
+                }
+
                 $bentrok = $this->keikutsertaanSudahAda(
                     $eventTujuanId,
                     [(int) $riwayatEvent->orang_id],
@@ -297,6 +422,10 @@ class RiwayatEventController extends Controller
     public function destroy(RiwayatEvent $riwayatEvent)
     {
         $this->authorizeRiwayatOwnership($riwayatEvent);
+
+        if (! KewenanganEvent::bolehKelolaRiwayat(auth()->user(), $riwayatEvent)) {
+            abort(403, KewenanganEvent::PESAN_BUKAN_PENGELOLA);
+        }
 
         LogSistem::catat('DELETE', 'RiwayatEvent', "Menghapus riwayat event ID {$riwayatEvent->id}");
         $riwayatEvent->delete();
@@ -377,6 +506,10 @@ class RiwayatEventController extends Controller
      */
     public function storeBatchForEvent(Request $request, Event $event)
     {
+        // Event pada route binding sudah ter-scope; di sini dipastikan pula
+        // terlihat menurut status persetujuan dan boleh dikelola akun.
+        $this->authorizeEventKelola($event->id);
+
         $mode = ModeKegiatan::untuk($event);
 
         $data = $request->validate([
@@ -436,7 +569,15 @@ class RiwayatEventController extends Controller
             $this->kunciEvent([$event->id]);
 
             // Diperiksa ulang di dalam kunci: permintaan lain bisa saja menyisip
-            // antara pemeriksaan pertama dan pembukaan transaksi.
+            // antara pemeriksaan pertama dan pembukaan transaksi, termasuk
+            // pengeluaran cabor dari daftar event.
+            $galatCaborUlang = $this->periksaCaborUntukEvent($event->fresh(), $caborId);
+            if ($galatCaborUlang !== null) {
+                DB::rollBack();
+
+                return response()->json(['message' => $galatCaborUlang], 422);
+            }
+
             $sudahAdaUlang = $this->keikutsertaanSudahAda($event->id, $idSah, $caborId, $kategori);
             if ($sudahAdaUlang !== []) {
                 DB::rollBack();

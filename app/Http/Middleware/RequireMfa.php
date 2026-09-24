@@ -27,8 +27,13 @@ class RequireMfa
             } elseif (method_exists(\Illuminate\Support\Facades\Auth::guard(), 'logout')) {
                 \Illuminate\Support\Facades\Auth::logout();
             }
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
+            // Permintaan API yang tidak membawa sesi (token Sanctum murni)
+            // tetap harus ditolak, bukan berakhir sebagai galat 500 karena
+            // penyimpanan sesinya memang tidak ada.
+            if ($request->hasSession()) {
+                $request->session()->invalidate();
+                $request->session()->regenerateToken();
+            }
 
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json(['error' => 'Session replaced', 'code' => 'SESSION_REPLACED'], 401);

@@ -12,6 +12,12 @@ class CaborController extends Controller
     public function index(Request $request)
     {
         $query = Cabor::query();
+        // Akun satu domain hanya menerima cabor bertipe domainnya; domain
+        // tanpa cabang olahraga tidak menerima cabor sama sekali.
+        if ($jenis = \App\Support\AccessScope::jenisReferensi()) {
+            $tipe = Cabor::TIPE_PER_JENIS[$jenis] ?? null;
+            $tipe ? $query->where('tipe', $tipe) : $query->whereRaw('1 = 0');
+        }
         if ($request->search) {
             $query->where('nama', 'like', "%{$request->search}%");
         }

@@ -8,17 +8,22 @@ use App\Models\Orang;
 use App\Models\OrangStatus;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Traits\MenjagaCakupan;
 
 class OrangStatusController extends Controller
 {
+    use MenjagaCakupan;
+
     /**
      * Daftar semua status orang.
      */
     public function index(Orang $orang)
     {
-        return response()->json(
-            $orang->statusList()->with(['jenis', 'peran', 'cabor', 'skala', 'organisasi'])->get()
-        );
+        // Hanya status dalam cakupan akun. Berwenang atas orangnya tidak
+        // berarti berwenang atas seluruh relasi statusnya.
+        $q = $orang->statusList()->with(['jenis', 'peran', 'cabor', 'skala', 'organisasi']);
+
+        return response()->json($this->batasiStatusOrang($q)->get());
     }
 
     /**
@@ -37,15 +42,7 @@ class OrangStatusController extends Controller
             'is_active'           => 'boolean',
         ]);
 
-        $user = auth()->user();
-        if ($user) {
-            if ($user->jenis_id && $data['jenis_id'] != $user->jenis_id) {
-                abort(403, 'Unauthorized access to this jenis.');
-            }
-            if ($user->cabor_id && ($data['cabor_id'] ?? null) != $user->cabor_id) {
-                abort(403, 'Unauthorized access to this cabor.');
-            }
-        }
+        $this->pastikanItemStatusSah($data);
 
         $status = $orang->statusList()->create($data);
         LogSistem::catat('CREATE', 'OrangStatus', "Tambah status [{$status->peran?->nama}] untuk {$orang->nama}");
@@ -71,29 +68,14 @@ class OrangStatusController extends Controller
             'items.*.is_active'           => 'nullable|boolean',
         ]);
 
-        $user = auth()->user();
-        if ($user) {
-            foreach ($request->items as $item) {
-                if ($user->jenis_id && $item['jenis_id'] != $user->jenis_id) {
-                    abort(403, 'Unauthorized access to this jenis.');
-                }
-                if ($user->cabor_id && ($item['cabor_id'] ?? null) != $user->cabor_id) {
-                    abort(403, 'Unauthorized access to this cabor.');
-                }
-            }
+        foreach ($request->items as $i => $item) {
+            $this->pastikanItemStatusSah($item, 'Baris ' . ($i + 1));
         }
 
         DB::beginTransaction();
         try {
             // Hapus status lama yang berada di bawah kewenangan user ini
-            $query = $orang->statusList();
-            if ($user && $user->jenis_id) {
-                $query->where('jenis_id', $user->jenis_id);
-            }
-            if ($user && $user->cabor_id) {
-                $query->where('cabor_id', $user->cabor_id);
-            }
-            $query->delete();
+            $this->batasiStatusOrang($orang->statusList())->delete();
 
             $created = [];
             foreach ($request->items as $item) {
@@ -141,15 +123,12 @@ class OrangStatusController extends Controller
             'is_active'           => 'boolean',
         ]);
 
-        $user = auth()->user();
-        if ($user) {
-            if ($user->jenis_id && ($status->jenis_id != $user->jenis_id || $data['jenis_id'] != $user->jenis_id)) {
-                abort(403, 'Unauthorized access to this jenis.');
-            }
-            if ($user->cabor_id && ($status->cabor_id != $user->cabor_id || ($data['cabor_id'] ?? null) != $user->cabor_id)) {
-                abort(403, 'Unauthorized access to this cabor.');
-            }
-        }
+        // Baris lama maupun nilai barunya harus sama-sama berada dalam
+        // cakupan: memindahkan status keluar-masuk cakupan sama saja dengan
+        // menyentuh data di luar kewenangan.
+        $this->pastikanJenisDalamCakupan($status->jenis_id);
+        $this->pastikanStatusBercaborSesuaiCakupan($status->cabor_id);
+        $this->pastikanItemStatusSah($data);
 
         $status->update($data);
         LogSistem::catat('UPDATE', 'OrangStatus', "Ubah status ID {$status->id} untuk {$orang->nama}");
@@ -166,15 +145,8 @@ class OrangStatusController extends Controller
             abort(404);
         }
 
-        $user = auth()->user();
-        if ($user) {
-            if ($user->jenis_id && $status->jenis_id != $user->jenis_id) {
-                abort(403, 'Unauthorized access to this jenis.');
-            }
-            if ($user->cabor_id && $status->cabor_id != $user->cabor_id) {
-                abort(403, 'Unauthorized access to this cabor.');
-            }
-        }
+        $this->pastikanJenisDalamCakupan($status->jenis_id);
+        $this->pastikanStatusBercaborSesuaiCakupan($status->cabor_id);
 
         LogSistem::catat('DELETE', 'OrangStatus', "Hapus status ID {$status->id} dari {$orang->nama}");
         $status->delete();

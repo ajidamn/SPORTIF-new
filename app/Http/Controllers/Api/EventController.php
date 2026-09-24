@@ -10,6 +10,7 @@ use App\Models\Orang;
 use App\Models\RiwayatEvent;
 use App\Models\User;
 use App\Models\EventEditLog;
+use App\Support\KewenanganEvent;
 use App\Support\ModeKegiatan;
 use App\Traits\KontingenRiwayatPolicy;
 use Illuminate\Http\Request;
@@ -25,65 +26,117 @@ use App\Notifications\EventCreatedNotification;
 class EventController extends Controller
 {
     use KontingenRiwayatPolicy;
+    use \App\Traits\MenjagaCakupan;
+    use \App\Traits\KeikutsertaanEventPolicy;
 
     // ── CRUD Event ───────────────────────────────────────────
 
+    /**
+     * Daftar event OPERASIONAL.
+     *
+     * Cakupan akun (domain, wilayah, cabor) diterapkan TenancyScope pada setiap
+     * permintaan, dan status persetujuan/pembatalan oleh
+     * KewenanganEvent::terapkanVisibilitasOperasional. Penyaring pada query
+     * string hanya mempersempit hasil itu: parameter yang dihilangkan,
+     * dikosongkan, atau dimanipulasi tidak pernah melebarkannya, dan nilai yang
+     * tidak valid ditolak 422 — tidak pernah jatuh ke "seluruh data".
+     *
+     * Kalender umum memakai publicIndex, bukan endpoint ini.
+     */
     public function index(Request $request)
     {
+        $request->validate([
+            'search'      => 'nullable|string|max:100',
+            'jenis_id'    => 'nullable|integer',
+            'skala_id'    => 'nullable|integer',
+            'cabor_id'    => 'nullable|integer',
+            'kab_kota_id' => 'nullable|integer',
+            'jenis_event' => 'nullable|in:single event,multi event,pelatihan,perlombaan',
+            'status'      => 'nullable|in:aktif,selesai,dibatalkan',
+            'tahun'       => 'nullable|integer',
+            'disabilitas' => 'nullable|in:0,1,true,false',
+            'kelolaan'    => 'nullable|in:0,1',
+            'per_page'    => 'nullable|integer|min:1|max:100',
+        ]);
+
         $query = Event::with(['jenis', 'skala', 'cabors']);
-
-        if ($request->search) {
-            $query->where(function($q) use ($request) {
-                $q->where('nama', 'like', "%{$request->search}%")
-                  ->orWhere('penyelenggara', 'like', "%{$request->search}%");
-            });
-        }
-        if ($request->jenis_id)     $query->where('jenis_id', $request->jenis_id);
-        if ($request->skala_id)     $query->where('skala_id', $request->skala_id);
-        if ($request->jenis_event)  $query->where('jenis_event', $request->jenis_event);
-        if ($request->status)       $query->where('status', $request->status);
-        if ($request->tahun)        $query->where('tahun', $request->tahun);
-        if ($request->has('disabilitas')) $query->where('disabilitas', in_array($request->disabilitas, ['1', 1, true, 'true'], true));
-
         $user = auth()->user();
 
-        if ($request->kab_kota_id) {
-            // Jika user adalah Kab/Kota Admin, jangan gunakan filter kab_kota_id 
-            // agar data provinsi/nasional (tenancy) tetap muncul
-            if (!($user && $user->kab_kota_id && $user->kab_kota_id == $request->kab_kota_id)) {
-                $query->where('kab_kota_id', $request->kab_kota_id);
-            }
-        }
+        KewenanganEvent::terapkanVisibilitasOperasional($query, $user);
 
-        if ($user && $user->kab_kota_id) {
-            $query->where(function($q) use ($user) {
-                $q->where('kab_kota_id', $user->kab_kota_id)
-                  ->orWhereHas('skala', function($sq) {
-                      $sq->where('nama', '!=', 'Daerah');
-                  });
+        if ($request->filled('search')) {
+            $kata = $request->search;
+            $query->where(function($q) use ($kata) {
+                $q->where('nama', 'like', "%{$kata}%")
+                  ->orWhere('penyelenggara', 'like', "%{$kata}%");
             });
         }
+        if ($request->filled('jenis_id'))    $query->where('events.jenis_id', (int) $request->jenis_id);
+        if ($request->filled('skala_id'))    $query->where('events.skala_id', (int) $request->skala_id);
+        if ($request->filled('kab_kota_id')) $query->where('events.kab_kota_id', (int) $request->kab_kota_id);
+        if ($request->filled('cabor_id')) {
+            $query->whereHas('cabors', fn ($q) => $q->where('cabors.id', (int) $request->cabor_id));
+        }
+        if ($request->filled('jenis_event')) $query->where('jenis_event', $request->jenis_event);
+        if ($request->filled('status'))      $query->where('events.status', $request->status);
+        if ($request->filled('tahun'))       $query->where('tahun', (int) $request->tahun);
+        if ($request->filled('disabilitas')) $query->where('disabilitas', in_array($request->disabilitas, ['1', 'true'], true));
 
-        if ($user && !$user->hasRole('SuperAdmin')) {
-            // R9: Hide cancelled
-            $query->where(function($q) use ($user) {
-                $q->where('status', '!=', 'dibatalkan')
-                  ->orWhere('created_by', $user->id);
-            });
-
-            // R10: Hide pending
-            $canSeeAllPending = $user->hasRole('Admin Dispora Provinsi') 
-                             || $user->hasRole('Kepala Dinas Provinsi');
-            
-            if (!$canSeeAllPending) {
-                $query->where(function($q) use ($user) {
-                    $q->where('approval_status', 'approved')
-                      ->orWhere('created_by', $user->id);
-                });
-            }
+        // "Hanya yang saya kelola" — mempersempit, tidak pernah melebarkan.
+        if ($request->input('kelolaan') === '1') {
+            $query->whereIn('events.id', KewenanganEvent::queryDapatDikelola($user)->select('events.id'));
         }
 
-        return response()->json($query->latest()->paginate($request->per_page ?? 15));
+        $halaman = $query->latest()->paginate((int) $request->input('per_page', 15));
+
+        // Tanda hak kelola per baris, supaya antarmuka menampilkan mode baca
+        // saja untuk event yang hanya boleh dilihat. Penegakan tetap di
+        // update/destroy dan endpoint peserta. Baris sudah lolos cakupan dan
+        // visibilitas akun, jadi cukup memeriksa pembuat dan role.
+        $kelolaSemua = $user && KewenanganEvent::bolehKelolaSemua($user);
+        $bolehKelolaSendiri = $user && KewenanganEvent::bolehKelolaMilikSendiri($user);
+        $halaman->getCollection()->each(function (Event $e) use ($user, $kelolaSemua, $bolehKelolaSendiri) {
+            $e->setAttribute('dapat_dikelola', $kelolaSemua
+                || ($bolehKelolaSendiri && (int) $e->created_by === (int) $user->id));
+        });
+
+        return response()->json($halaman);
+    }
+
+    /**
+     * Event yang boleh dikelola akun, untuk dropdown penambahan riwayat pada
+     * Data Orang. Tidak pernah menawarkan event yang hanya boleh dilihat.
+     */
+    public function dapatDikelola(Request $request)
+    {
+        $request->validate(['search' => 'nullable|string|max:100']);
+
+        $q = KewenanganEvent::queryDapatDikelola($request->user())
+            ->when($request->filled('search'), fn ($w) => $w->where('nama', 'like', '%' . $request->search . '%'))
+            ->orderByDesc('tanggal_mulai')
+            ->orderByDesc('id')
+            ->limit(500)
+            ->get(['id', 'nama', 'tahun', 'jenis_event', 'jenis_id', 'status']);
+
+        return response()->json($q->map(fn ($e) => [
+            'id'          => $e->id,
+            'nama'        => $e->nama,
+            'tahun'       => $e->tahun,
+            'jenis_event' => $e->jenis_event,
+            'status'      => $e->status,
+        ])->values());
+    }
+
+    /**
+     * Event pada route model binding sudah tersaring cakupan; di sini status
+     * persetujuan/pembatalan ikut ditegakkan agar detail berdasarkan ID
+     * konsisten dengan daftar.
+     */
+    private function pastikanTerlihatOperasional(Event $event): void
+    {
+        if (! KewenanganEvent::terlihat(auth()->user(), (int) $event->id)) {
+            abort(404);
+        }
     }
 
     public function store(Request $request)
@@ -108,9 +161,10 @@ class EventController extends Controller
         ]);
 
         $user = auth()->user();
-        if ($user && $user->kab_kota_id) {
-            $data['kab_kota_id'] = $user->kab_kota_id;
-        }
+        // Domain, wilayah, dan cabor kegiatan harus berada dalam cakupan akun,
+        // termasuk bila dikirim langsung ke API.
+        $data = $this->terapkanCakupan($data, ['kab_kota_id' => 'wilayah', 'jenis_id' => 'jenis']);
+        $this->pastikanCaborEventDalamCakupan($data['cabor_ids'] ?? []);
 
         // Duplicate prevention
         $namaUpper = mb_strtoupper(trim($data['nama']));
@@ -187,19 +241,65 @@ class EventController extends Controller
 
     public function show(Event $event)
     {
-        $event->load(['jenis', 'skala', 'cabors', 'riwayat.orang', 'riwayat.cabor', 'riwayat.pelatih']);
+        $this->pastikanTerlihatOperasional($event);
+
+        // Objek Orang utuh tidak pernah dikirim di sini: satu event multi-cabor
+        // memuat peserta dari banyak cakupan, dan alamat/telepon peserta di
+        // luar cakupan akun tidak boleh ikut terbawa. Riwayatnya pun dibatasi
+        // pada cabor cakupan akun.
+        $event->load([
+            'jenis', 'skala', 'cabors',
+            'riwayat' => fn ($q) => $this->batasiRiwayatOrang($q),
+            'riwayat.orang:id,nama,sportif_id',
+            'riwayat.cabor',
+            'riwayat.pelatih:id,nama,sportif_id',
+        ]);
+
+        $bolehKelola = KewenanganEvent::bolehKelola(auth()->user(), $event);
 
         // `mode` ditambahkan supaya modal detail tidak menebak sendiri dari
-        // jenis_event. Kunci lain tidak berubah.
+        // jenis_event. `dapat_dikelola` menentukan mode baca saja pada modal.
+        // Cabor yang dipakai peserta tetapi belum tercatat pada daftar cabor
+        // event (data historis) hanya dilaporkan kepada pengelolanya supaya
+        // dapat ditangani eksplisit — tidak pernah diperbaiki diam-diam.
         return response()->json(
-            $event->toArray() + ['mode' => ModeKegiatan::untuk($event)->toArray()]
+            $event->toArray() + [
+                'mode' => ModeKegiatan::untuk($event)->toArray(),
+                'dapat_dikelola' => $bolehKelola,
+                'cabor_riwayat_di_luar_daftar' => $bolehKelola ? $this->caborRiwayatDiLuarDaftar($event) : [],
+            ]
         );
+    }
+
+    /**
+     * Cabor yang dirujuk keikutsertaan pada event ini tetapi tidak tercatat
+     * pada pivot cabor_event. Keadaan ini hanya muncul dari data historis
+     * (impor lama); jalur tulis saat ini menolaknya.
+     *
+     * @return array<int, array{id: int, nama: string|null, jumlah_keikutsertaan: int}>
+     */
+    private function caborRiwayatDiLuarDaftar(Event $event): array
+    {
+        $terdaftar = DB::table('cabor_event')->where('event_id', $event->id)->pluck('cabor_id');
+
+        return DB::table('riwayat_event')
+            ->leftJoin('cabors', 'cabors.id', '=', 'riwayat_event.cabor_id')
+            ->where('riwayat_event.event_id', $event->id)
+            ->whereNotNull('riwayat_event.cabor_id')
+            ->whereNotIn('riwayat_event.cabor_id', $terdaftar->all() ?: [0])
+            ->groupBy('riwayat_event.cabor_id', 'cabors.nama')
+            ->orderBy('cabors.nama')
+            ->get(['riwayat_event.cabor_id as id', 'cabors.nama', DB::raw('COUNT(*) as jumlah_keikutsertaan')])
+            ->map(fn ($r) => ['id' => (int) $r->id, 'nama' => $r->nama, 'jumlah_keikutsertaan' => (int) $r->jumlah_keikutsertaan])
+            ->all();
     }
 
     public function update(Request $request, Event $event)
     {
-        if (!$event->isEditableBy(auth()->user())) {
-            return response()->json(['message' => 'Unauthorized. Hanya pembuat event atau SuperAdmin yang dapat mengedit.'], 403);
+        $this->pastikanTerlihatOperasional($event);
+
+        if (! KewenanganEvent::bolehKelola(auth()->user(), $event)) {
+            return response()->json(['message' => KewenanganEvent::PESAN_BUKAN_PENGELOLA], 403);
         }
 
         $data = $request->validate([
@@ -221,9 +321,21 @@ class EventController extends Controller
             'kapasitas_peserta' => 'nullable|integer|min:1',
         ]);
 
-        $user = auth()->user();
-        if ($user && $user->kab_kota_id) {
-            $data['kab_kota_id'] = $user->kab_kota_id;
+        // Semantik daftar cabor:
+        //  - `cabor_ids` TIDAK dikirim  → daftar cabor dibiarkan apa adanya
+        //    (misalnya penyimpanan yang hanya membawa Info Event);
+        //  - `cabor_ids` dikirim (termasuk [] atau null) → itulah daftar cabor
+        //    yang dikehendaki; array kosong berarti mengosongkan daftar.
+        $kirimCabor = $request->exists('cabor_ids');
+        if ($kirimCabor) {
+            $data['cabor_ids'] = array_values(array_unique(array_map('intval', (array) ($data['cabor_ids'] ?? []))));
+        } else {
+            unset($data['cabor_ids']);
+        }
+
+        $data = $this->terapkanCakupan($data, ['kab_kota_id' => 'wilayah', 'jenis_id' => 'jenis']);
+        if ($kirimCabor) {
+            $this->pastikanCaborEventDalamCakupan($data['cabor_ids']);
         }
 
         // Duplicate Check (exclude self)
@@ -242,24 +354,36 @@ class EventController extends Controller
             ], 422);
         }
 
-        // Perubahan jenis/domain pada event yang sudah berisi data ditolak bila
-        // membuat data lama tidak kompatibel. Menyembunyikannya di tampilan
-        // saja tidak cukup, dan tidak ada hasil historis yang dihapus otomatis.
-        $galatKompatibilitas = $this->periksaKompatibilitasPerubahan($event, $data);
-        if ($galatKompatibilitas !== null) {
-            return response()->json(['message' => $galatKompatibilitas], 422);
-        }
-
         if ($request->hasFile('dokumen_pendukung')) {
             $data['dokumen_pendukung'] = $request->file('dokumen_pendukung')->store('events/dokumen', 'public');
         }
 
-        $old = $event->toArray();
-
         DB::beginTransaction();
         try {
+            // Baris event dikunci lebih dulu — titik serialisasi yang sama
+            // dengan jalur tambah/edit peserta — sehingga pemeriksaan cabor
+            // yang masih dipakai keikutsertaan tidak dapat didahului peserta
+            // baru yang disimpan bersamaan.
+            $this->kunciEvent([$event->id]);
+            $event->refresh();
+            $old = $event->toArray();
+
+            // Perubahan jenis/domain/cabor pada event yang sudah berisi data
+            // ditolak bila membuat data lama tidak kompatibel. Menyembunyikannya
+            // di tampilan saja tidak cukup, dan tidak ada hasil historis yang
+            // dihapus otomatis.
+            $galatKompatibilitas = $this->periksaKompatibilitasPerubahan($event, $data, $kirimCabor);
+            if ($galatKompatibilitas !== null) {
+                DB::rollBack();
+                $this->hapusBerkasBaru($data);
+
+                return response()->json(['message' => $galatKompatibilitas], 422);
+            }
+
             $event->update($data);
-            $event->cabors()->sync($data['cabor_ids'] ?? []);
+            if ($kirimCabor) {
+                $event->cabors()->sync($data['cabor_ids']);
+            }
 
             EventEditLog::create([
                 'event_id'   => $event->id,
@@ -273,10 +397,20 @@ class EventController extends Controller
             DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
+            $this->hapusBerkasBaru($data);
+
             return response()->json(['message' => 'Gagal mengubah: ' . $e->getMessage()], 500);
         }
 
         return response()->json($event->load(['jenis', 'skala', 'cabors']));
+    }
+
+    /** Berkas diunggah sebelum transaksi, jadi dibersihkan sendiri bila gagal. */
+    private function hapusBerkasBaru(array $data): void
+    {
+        if (! empty($data['dokumen_pendukung']) && is_string($data['dokumen_pendukung'])) {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete($data['dokumen_pendukung']);
+        }
     }
 
 
@@ -293,9 +427,12 @@ class EventController extends Controller
      * Tidak ada baris historis yang dihapus atau diubah di sini — permintaannya
      * yang ditolak, datanya dibiarkan apa adanya.
      *
+     * Dipanggil di dalam transaksi setelah baris event dikunci.
+     *
+     * @param  bool  $kirimCabor  daftar cabor ikut dikirim pada permintaan ini
      * @return string|null  pesan penolakan, atau null bila boleh dilanjutkan
      */
-    private function periksaKompatibilitasPerubahan(Event $event, array $data): ?string
+    private function periksaKompatibilitasPerubahan(Event $event, array $data, bool $kirimCabor = true): ?string
     {
         $jenisEventBaru = (string) ($data['jenis_event'] ?? $event->jenis_event);
         $jenisIdBaru = (int) ($data['jenis_id'] ?? $event->jenis_id);
@@ -319,7 +456,13 @@ class EventController extends Controller
                     . 'Tidak ada data yang dihapus oleh penolakan ini.';
             }
 
-            if (! empty($data['cabor_ids'])) {
+            // Daftar cabor yang akan berlaku: yang dikirim, atau yang tersimpan
+            // bila tidak dikirim.
+            $caborBerlaku = $kirimCabor
+                ? ($data['cabor_ids'] ?? [])
+                : $event->cabors()->pluck('cabors.id')->all();
+
+            if (! empty($caborBerlaku)) {
                 return "Domain \"{$domainBaru}\" tidak memakai cabang olahraga, "
                     . 'sehingga daftar cabor kegiatan harus dikosongkan.';
             }
@@ -339,13 +482,24 @@ class EventController extends Controller
         }
 
         // 3. Daftar cabor baru melepas cabor yang masih dirujuk keikutsertaan.
-        if (array_key_exists('cabor_ids', $data)) {
+        //
+        // Yang dianggap "dilepas" hanyalah cabor yang SEKARANG tercatat pada
+        // daftar cabor event lalu tidak dikirim lagi. Temuan UAT 24 September
+        // 2026: sebelumnya seluruh cabor yang dirujuk peserta dibandingkan
+        // dengan daftar baru, sehingga cabor historis yang dipakai peserta
+        // tetapi tidak pernah tercatat pada pivot (data impor lama) membuat
+        // penambahan cabor apa pun ditolak dengan pesan "mengeluarkan cabor".
+        // Cabor historis itu dilaporkan terpisah lewat detail event
+        // (`cabor_riwayat_di_luar_daftar`) dan hanya masuk ke daftar bila
+        // pengelola mencentangnya secara eksplisit.
+        if ($kirimCabor) {
             $caborBaru = array_map('intval', $data['cabor_ids'] ?? []);
+            $caborLama = $event->cabors()->pluck('cabors.id')->map('intval')->all();
 
             $caborTerpakai = (clone $riwayat)->whereNotNull('cabor_id')
                 ->distinct()->pluck('cabor_id')->map('intval')->all();
 
-            $dilepas = array_values(array_diff($caborTerpakai, $caborBaru));
+            $dilepas = array_values(array_intersect(array_diff($caborLama, $caborBaru), $caborTerpakai));
 
             if ($dilepas !== []) {
                 $nama = Cabor::whereIn('id', $dilepas)->pluck('nama')->implode(', ');
@@ -383,8 +537,10 @@ class EventController extends Controller
 
     public function destroy(Event $event)
     {
-        if (!$event->isEditableBy(auth()->user())) {
-            return response()->json(['message' => 'Unauthorized. Hanya pembuat atau SuperAdmin yang dapat menghapus.'], 403);
+        $this->pastikanTerlihatOperasional($event);
+
+        if (! KewenanganEvent::bolehKelola(auth()->user(), $event)) {
+            return response()->json(['message' => KewenanganEvent::PESAN_BUKAN_PENGELOLA], 403);
         }
 
         EventEditLog::create([
@@ -412,9 +568,14 @@ class EventController extends Controller
      */
     public function riwayat(Event $event)
     {
-        $riwayat = $event->riwayat()
-            ->with(['cabor:id,nama', 'kab_kota:id,name'])
-            ->get();
+        $this->pastikanTerlihatOperasional($event);
+
+        // Event multi-cabor boleh terlihat oleh akun yang salah satu cabornya
+        // termasuk daftar cabor event. Itu tidak berarti seluruh peserta event
+        // ikut terbuka: baris di luar cabor cakupan akun tidak dikirim.
+        $riwayat = $this->batasiRiwayatOrang(
+                $event->riwayat()->with(['cabor:id,nama', 'kab_kota:id,name'])
+            )->get();
 
         // Proyeksi nama dibatasi tegas pada peserta event yang diminta saja.
         $idPeserta = $riwayat->pluck('orang_id')->filter()->unique();
@@ -427,7 +588,16 @@ class EventController extends Controller
 
         $user = auth()->user();
 
-        return response()->json($riwayat->map(function ($r) use ($namaPeserta, $user) {
+        // Hak kelola dihitung sekali untuk event, lalu dipadankan dengan
+        // peserta yang terjangkau akun (kewenangan atas Orang). Keduanya wajib.
+        $kelolaEvent = KewenanganEvent::bolehKelola($user, $event);
+        $koreksiKontingen = $user && $user->hasAnyRole(KewenanganEvent::KOREKSI_KONTINGEN)
+            && ! \App\Support\KewenanganModul::hanyaBaca($user);
+        $pesertaTerjangkau = ($kelolaEvent || $koreksiKontingen) && $idPeserta->isNotEmpty()
+            ? Orang::withTrashed()->whereIn('id', $idPeserta)->pluck('id')->map(fn ($id) => (int) $id)->flip()
+            : collect();
+
+        return response()->json($riwayat->map(function ($r) use ($namaPeserta, $user, $kelolaEvent, $koreksiKontingen, $pesertaTerjangkau) {
             $baris = [
                 'id' => $r->id,
                 'event_id' => $r->event_id,
@@ -447,15 +617,136 @@ class EventController extends Controller
                 'kab_kota' => $r->kab_kota ? ['id' => $r->kab_kota->id, 'name' => $r->kab_kota->name] : null,
             ];
 
-            // Flag kewenangan hanya relevan untuk konsumen terautentikasi;
-            // jalur publik tetap menerima payload seminimal mungkin.
-            if ($user) {
-                $baris['dapat_dikelola'] = $this->riwayatDapatDiakses($r);
-                $baris['dapat_diajukan_koreksi'] = $this->dapatMengajukanKoreksiKontingen($r, $user);
-            }
+            $terjangkau = $pesertaTerjangkau->has((int) $r->orang_id);
+            $baris['dapat_dikelola'] = $kelolaEvent && $terjangkau;
+            $baris['dapat_dikoreksi_kontingen'] = ! $baris['dapat_dikelola'] && $koreksiKontingen && $terjangkau;
+            $baris['dapat_diajukan_koreksi'] = $this->dapatMengajukanKoreksiKontingen($r, $user);
 
             return $baris;
         }));
+    }
+
+    /**
+     * Peserta dan hasil kegiatan untuk permukaan PUBLIK.
+     *
+     * Kebijakan yang sama dengan halaman /agenda/{event}: hanya kegiatan
+     * terpublikasi, dan hanya kolom yang memang tampil di halaman publik
+     * (nama peserta, cabor, kontingen, kategori, prestasi, medali). Tidak ada
+     * NIK, kontak, keterangan internal, maupun flag kewenangan admin.
+     */
+    public function publicRiwayat(int $id)
+    {
+        $event = Event::withoutGlobalScope('tenancy')->terpublikasi()->find($id, ['id', 'jenis_id', 'jenis_event']);
+
+        if (! $event) {
+            return response()->json(['message' => 'Kegiatan tidak ditemukan.'], 404);
+        }
+
+        $riwayat = $event->riwayat()
+            ->with(['cabor:id,nama', 'kab_kota:id,name'])
+            ->orderByRaw("CASE medali WHEN 'emas' THEN 1 WHEN 'perak' THEN 2 WHEN 'perunggu' THEN 3 ELSE 4 END")
+            ->orderBy('kategori')
+            ->orderBy('id')
+            ->limit(500)
+            ->get(['id', 'event_id', 'orang_id', 'cabor_id', 'kab_kota_id', 'kategori', 'prestasi', 'medali']);
+
+        $nama = Orang::withoutGlobalScope('tenancy')->withTrashed()
+            ->whereIn('id', $riwayat->pluck('orang_id')->filter()->unique())
+            ->pluck('nama', 'id');
+
+        $medaliBerlaku = ModeKegiatan::untuk($event)->medaliBerlaku();
+
+        return response()->json($riwayat->map(fn ($r) => [
+            'peserta'   => $nama[$r->orang_id] ?? null,
+            'cabor'     => $r->cabor?->nama,
+            'kontingen' => $r->kab_kota?->name,
+            'kategori'  => $r->kategori,
+            'prestasi'  => $r->prestasi,
+            'medali'    => $medaliBerlaku ? $r->medali : null,
+        ])->values());
+    }
+
+    /**
+     * Detail UMUM satu kegiatan untuk kalender (pengunjung maupun akun yang
+     * masuk).
+     *
+     * Payload disusun kolom per kolom — bukan model utuh — dan hanya untuk
+     * kegiatan terpublikasi. Tidak ada flag kewenangan, log, dokumen, atau
+     * objek peserta. Status persetujuan dibedakan dari status pelaksanaan:
+     * yang disaring adalah persetujuan, sedangkan pelaksanaan (aktif, selesai,
+     * dibatalkan) ditampilkan sebagai label.
+     */
+    public function publicShow(int $id)
+    {
+        $event = Event::withoutGlobalScope('tenancy')->terpublikasi()
+            ->with(['jenis:id,nama', 'skala:id,nama', 'cabors:id,nama'])
+            ->find($id, ['id', 'jenis_id', 'skala_id', 'kab_kota_id', 'nama', 'tahun', 'jenis_event',
+                         'penyelenggara', 'lokasi_kegiatan', 'tanggal_mulai', 'tanggal_selesai',
+                         'status', 'disabilitas']);
+
+        if (! $event) {
+            return response()->json(['message' => 'Kegiatan tidak ditemukan.'], 404);
+        }
+
+        return response()->json($this->payloadKegiatanPublik($event, true));
+    }
+
+    /**
+     * Susunan kolom publik sebuah kegiatan, dipakai daftar dan detail kalender.
+     *
+     * @return array<string, mixed>
+     */
+    private function payloadKegiatanPublik(Event $event, bool $lengkap = false, $namaWilayah = null): array
+    {
+        $wilayah = null;
+        if ($event->kab_kota_id) {
+            $wilayah = $namaWilayah !== null
+                ? ($namaWilayah[$event->kab_kota_id] ?? null)
+                : \App\Models\KabKota::whereKey($event->kab_kota_id)->value('name');
+        }
+        $mode = ModeKegiatan::untuk($event);
+
+        $data = [
+            'id'               => $event->id,
+            'nama'             => $event->nama,
+            'tahun'            => $event->tahun,
+            'domain'           => $event->jenis?->nama,
+            'jenis_id'         => $event->jenis_id,
+            'jenis_event'      => $event->jenis_event,
+            'bentuk'           => $mode->bentukPublik(),
+            'skala'            => $event->skala?->nama,
+            'wilayah'          => $wilayah,
+            'penyelenggara'    => $event->penyelenggara,
+            'lokasi_kegiatan'  => $event->lokasi_kegiatan,
+            'tanggal_mulai'    => $event->tanggal_mulai?->format('Y-m-d'),
+            'tanggal_selesai'  => $event->tanggal_selesai?->format('Y-m-d'),
+            'status'           => $event->status,
+            'status_label'     => match ($event->status) {
+                'dibatalkan' => 'Dibatalkan',
+                'selesai'    => 'Selesai',
+                default      => 'Aktif / Terjadwal',
+            },
+            'disabilitas'      => (bool) $event->disabilitas,
+            'cabors'           => $mode->caborBerlaku()
+                ? $event->cabors->map(fn ($c) => ['id' => $c->id, 'nama' => $c->nama])->values()
+                : [],
+            'tautan_publik'    => url('/agenda/' . $event->id),
+        ];
+
+        if ($lengkap) {
+            $data['mode'] = $mode->mode();
+            $data['medali_berlaku'] = $mode->medaliBerlaku();
+            // Rekap hasil hanya untuk kegiatan berbasis medali. Pelatihan tidak
+            // pernah memakai narasi medali.
+            $data['rekap_medali'] = $mode->medaliBerlaku() ? [
+                'emas'     => $event->riwayat()->where('medali', 'emas')->count(),
+                'perak'    => $event->riwayat()->where('medali', 'perak')->count(),
+                'perunggu' => $event->riwayat()->where('medali', 'perunggu')->count(),
+            ] : null;
+            $data['jumlah_peserta'] = $event->riwayat()->count();
+        }
+
+        return $data;
     }
 
     // ── Import Riwayat dari Excel ─────────────────────────────
@@ -467,6 +758,8 @@ class EventController extends Controller
      */
     public function downloadTemplateRiwayat(Event $event)
     {
+        $this->pastikanTerlihatOperasional($event);
+
         return \Maatwebsite\Excel\Facades\Excel::download(
             new class($event) implements \Maatwebsite\Excel\Concerns\WithMultipleSheets {
                 private $event;
@@ -545,16 +838,27 @@ class EventController extends Controller
 
     public function exportRiwayat(Event $event)
     {
-        $riwayat = $event->riwayat()
+        $this->pastikanTerlihatOperasional($event);
+
+        // Ekspor mengikuti aturan yang sama dengan daftar peserta: baris
+        // dibatasi cabor cakupan akun, nama memakai proyeksi terbatas, dan NIK
+        // hanya diisi untuk peserta yang memang terjangkau akun (relasi `orang`
+        // melewati TenancyScope). Sebelumnya NIK seluruh peserta event ikut
+        // terekspor walau pesertanya di luar cakupan.
+        $riwayat = $this->batasiRiwayatOrang($event->riwayat())
             ->with(['orang:id,nama,nik', 'cabor:id,nama', 'kab_kota:id,name'])
             ->orderBy('created_at', 'desc')
             ->get();
 
-        $data = $riwayat->map(function ($r, $idx) {
+        $namaPeserta = Orang::withoutGlobalScope('tenancy')->withTrashed()
+            ->whereIn('id', $riwayat->pluck('orang_id')->filter()->unique())
+            ->pluck('nama', 'id');
+
+        $data = $riwayat->map(function ($r, $idx) use ($namaPeserta) {
             return [
                 'No' => $idx + 1,
                 'NIK' => $r->orang?->nik,
-                'Nama' => $r->orang?->nama,
+                'Nama' => $namaPeserta[$r->orang_id] ?? null,
                 'Cabor' => $r->cabor?->nama,
                 'Kategori' => $r->kategori,
                 'Kontingen' => $r->kab_kota?->name,
@@ -610,6 +914,12 @@ class EventController extends Controller
      */
     private function prosesImporRiwayat(Request $request, Event $event)
     {
+        // Impor menulis peserta, jadi tunduk pada hak kelola event yang sama
+        // dengan jalur tambah manual.
+        if (! KewenanganEvent::bolehKelola(auth()->user(), $event)) {
+            abort(403, KewenanganEvent::PESAN_BUKAN_PENGELOLA);
+        }
+
         $request->validate([
             'file' => 'required|file|mimes:xlsx,xls,csv|max:5120',
         ]);
@@ -720,20 +1030,43 @@ class EventController extends Controller
     public function publicIndex(Request $request)
     {
         $request->validate([
-            'month'      => 'nullable|integer|min:1|max:12',
-            'year'       => 'nullable|integer|min:2020|max:2099',
-            'jenis_id'   => 'nullable|integer|exists:jenis,id',
-            'status'     => 'nullable|in:aktif,selesai,dibatalkan',
-            'per_page'   => 'nullable|integer|min:1|max:100',
+            'month'       => 'nullable|integer|min:1|max:12',
+            'year'        => 'nullable|integer|min:2020|max:2099',
+            // Rentang tanggal tampilan kalender (FullCalendar).
+            'start'       => 'nullable|date',
+            'end'         => 'nullable|date|after_or_equal:start',
+            'jenis_id'    => 'nullable|integer|exists:jenis,id',
+            'cabor_id'    => 'nullable|integer|exists:cabors,id',
+            'kab_kota_id' => 'nullable|integer|exists:kab_kota,id',
+            'jenis_event' => 'nullable|in:single event,multi event,pelatihan,perlombaan',
+            'status'      => 'nullable|in:aktif,selesai,dibatalkan',
+            'search'      => 'nullable|string|max:100',
+            'per_page'    => 'nullable|integer|min:1|max:500',
         ]);
 
         // T-3: only approved events may be published. Cancelled-but-approved
         // events stay in the list so the public can see they were called off.
-        $query = Event::terpublikasi()
-            ->with(['jenis', 'skala', 'cabors:id,nama'])
-            ->select('id', 'jenis_id', 'nama', 'tahun', 'skala_id', 'jenis_event',
+        //
+        // Endpoint ini sengaja lintas domain/cabor/wilayah — ia melayani
+        // kalender umum, bukan modul operasional. Karena itu kolomnya disusun
+        // eksplisit (payloadKegiatanPublik) dan tidak ada flag kewenangan,
+        // status persetujuan, pembuat, maupun dokumen yang ikut terkirim.
+        $query = Event::withoutGlobalScope('tenancy')->terpublikasi()
+            ->with(['jenis:id,nama', 'skala:id,nama', 'cabors:id,nama'])
+            ->select('id', 'jenis_id', 'kab_kota_id', 'nama', 'tahun', 'skala_id', 'jenis_event',
                      'penyelenggara', 'lokasi_kegiatan',
-                     'tanggal_mulai', 'tanggal_selesai', 'status');
+                     'tanggal_mulai', 'tanggal_selesai', 'status', 'disabilitas');
+
+        if ($request->filled('start') && $request->filled('end')) {
+            // Kegiatan yang beririsan dengan rentang tampilan, dikelompokkan
+            // supaya OR tidak lolos dari filter persetujuan di atas.
+            $mulai = $request->date('start')->toDateString();
+            $selesai = $request->date('end')->toDateString();
+            $query->where(function ($g) use ($mulai, $selesai) {
+                $g->whereDate('tanggal_mulai', '<=', $selesai)
+                  ->whereRaw('COALESCE(tanggal_selesai, tanggal_mulai) >= ?', [$mulai]);
+            });
+        }
 
         if ($request->month && $request->year) {
             // The month window must stay inside a single group, otherwise the
@@ -752,17 +1085,30 @@ class EventController extends Controller
             $query->whereYear('tanggal_mulai', $request->year);
         }
 
-        if ($request->jenis_id) {
-            $query->where('jenis_id', $request->jenis_id);
+        if ($request->filled('jenis_id'))    $query->where('jenis_id', (int) $request->jenis_id);
+        if ($request->filled('kab_kota_id')) $query->where('kab_kota_id', (int) $request->kab_kota_id);
+        if ($request->filled('jenis_event')) $query->where('jenis_event', $request->jenis_event);
+        if ($request->filled('status'))      $query->where('status', $request->status);
+        if ($request->filled('cabor_id')) {
+            $query->whereHas('cabors', fn ($c) => $c->where('cabors.id', (int) $request->cabor_id));
         }
-        if ($request->status) {
-            $query->where('status', $request->status);
+        if ($request->filled('search')) {
+            $kata = $request->search;
+            $query->where(fn ($w) => $w->where('nama', 'like', "%{$kata}%")
+                                       ->orWhere('lokasi_kegiatan', 'like', "%{$kata}%"));
         }
 
-        return response()->json(
-            $query->orderBy('tanggal_mulai', 'desc')
-                  ->paginate($request->per_page ?? 50)
+        $halaman = $query->orderBy('tanggal_mulai', 'desc')
+            ->paginate((int) $request->input('per_page', 50));
+
+        $namaWilayah = \App\Models\KabKota::whereIn('id', $halaman->getCollection()->pluck('kab_kota_id')->filter()->unique())
+            ->pluck('name', 'id');
+
+        $halaman->setCollection(
+            $halaman->getCollection()->map(fn (Event $e) => $this->payloadKegiatanPublik($e, false, $namaWilayah))
         );
+
+        return response()->json($halaman);
     }
 
     // ── Approval & Audit ─────────────────────────────────────
@@ -821,8 +1167,20 @@ class EventController extends Controller
         return response()->json(['message' => 'Event ditolak']);
     }
 
+    /**
+     * Log perubahan event berisi salinan data lama/baru dan identitas pengubah,
+     * jadi hanya untuk pengelola event dan role penyetuju — bukan untuk setiap
+     * akun yang sekadar dapat melihat event.
+     */
     public function editLogs(Event $event)
     {
+        $this->pastikanTerlihatOperasional($event);
+
+        $user = auth()->user();
+        if (! KewenanganEvent::bolehKelola($user, $event) && ! $user?->hasAnyRole(['SuperAdmin', 'Admin Dispora Provinsi'])) {
+            return response()->json(['message' => 'Log perubahan hanya tersedia bagi pengelola event.'], 403);
+        }
+
         return response()->json($event->editLogs()->with('user:id,name')->latest()->get());
     }
 

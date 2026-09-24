@@ -10,6 +10,9 @@ class PengurusOrganisasi extends Model
 
     protected $fillable = [
         'organisasi_id', 'ketua_id', 'sekretaris_id', 'bendahara_id',
+        // Nama yang diketik langsung, dipakai ketika pengurus belum terdaftar
+        // di Data Orang. Mengisi nama tidak pernah membuat record Orang baru.
+        'ketua_nama', 'sekretaris_nama', 'bendahara_nama',
         'jumlah_anggota', 'sk_kepengurusan', 'tgl_awal', 'tgl_akhir',
     ];
 

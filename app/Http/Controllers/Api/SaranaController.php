@@ -13,8 +13,19 @@ use Illuminate\Support\Str;
 
 class SaranaController extends Controller
 {
+    use \App\Traits\MenjagaCakupan;
+
     public function index(Request $r)
     {
+        // Penyaring hanya mempersempit cakupan akun (TenancyScope).
+        $r->validate([
+            'search'      => 'nullable|string|max:100',
+            'jenis_id'    => 'nullable|integer',
+            'cabor_id'    => 'nullable|integer',
+            'kab_kota_id' => 'nullable|integer',
+            'per_page'    => 'nullable|integer|min:1|max:100',
+        ]);
+
         $q = Sarana::with(['kabKota', 'jenis', 'cabor', 'prasarana']);
         
         if ($r->search) {
@@ -59,10 +70,8 @@ class SaranaController extends Controller
     {
         $v = $this->validateSarana($r);
 
-        // Security: IDOR Protection (Prevent spoofing kab_kota_id)
-        if (auth()->user() && auth()->user()->kab_kota_id) {
-            $v['kab_kota_id'] = auth()->user()->kab_kota_id;
-        }
+        // Nilai di luar cakupan ditolak, bukan ditimpa diam-diam.
+        $v = $this->terapkanCakupan($v, ['kab_kota_id' => 'wilayah', 'jenis_id' => 'jenis', 'cabor_id' => 'cabor']);
 
         if ($r->hasFile('foto_barang')) {
             $manager = new ImageManager(new Driver());
@@ -89,10 +98,8 @@ class SaranaController extends Controller
     {
         $v = $this->validateSarana($r);
 
-        // Security: IDOR Protection
-        if (auth()->user() && auth()->user()->kab_kota_id) {
-            $v['kab_kota_id'] = auth()->user()->kab_kota_id;
-        }
+        // Nilai di luar cakupan ditolak, bukan ditimpa diam-diam.
+        $v = $this->terapkanCakupan($v, ['kab_kota_id' => 'wilayah', 'jenis_id' => 'jenis', 'cabor_id' => 'cabor']);
 
         if ($r->hasFile('foto_barang')) {
             if ($sarana->foto_barang) {
