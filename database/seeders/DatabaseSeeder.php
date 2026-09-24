@@ -19,30 +19,10 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        // ── Jenis ───────────────────────────────────────────────
-        $jenisList = [
-            'Olahraga Prestasi',
-            'Olahraga Masyarakat',
-            'Kepemudaan',
-            'Kepramukaan',
-        ];
-        foreach ($jenisList as $j) {
-            Jenis::create(['nama' => $j]);
-        }
-
-        // ── Peran per Jenis ──────────────────────────────────────
-        $peranMap = [
-            'Olahraga Prestasi' => ['Atlet', 'Pelatih', 'Instruktur', 'Wasit/Juri', 'Official'],
-            'Olahraga Masyarakat' => ['Atlet', 'Pelatih', 'Instruktur', 'Wasit/Juri', 'Official', 'Tenaga Pendukung'],
-            'Kepemudaan' => ['Anggota', 'Pengurus'],
-            'Kepramukaan' => ['Anggota', 'Pembina', 'Pelatih Pembina', 'Pamong Satuan Karya', 'Instruktur Saka'],
-        ];
-        foreach ($peranMap as $jenisNama => $peranList) {
-            $jenis = Jenis::where('nama', $jenisNama)->first();
-            foreach ($peranList as $p) {
-                Peran::create(['jenis_id' => $jenis->id, 'nama' => $p]);
-            }
-        }
+        // ── Jenis dan Peran per Jenis ──────────────────────────────
+        // Idempoten dan dipisah ke seedernya sendiri supaya master peran dapat
+        // diselaraskan tanpa menjalankan seluruh DatabaseSeeder.
+        $this->call(PeranMasterSeeder::class);
 
         // ── Skala ─────────────────────────────────────────────────
         foreach (['Daerah', 'Provinsi', 'Nasional', 'Internasional'] as $s) {
