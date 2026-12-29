@@ -93,17 +93,19 @@ class Orang extends Model
         $tahun = date('y');
         $g = strtoupper($gender) === 'P' ? 'P' : 'L'; 
 
-        $lastRecord = self::whereYear('created_at', date('Y'))
+        $lastRecord = self::withoutGlobalScopes()
+                          ->withTrashed()
+                          ->whereYear('created_at', date('Y'))
                           ->whereNotNull('sportif_id')
                           ->orderBy('id', 'desc')
                           ->first();
-                          
+
         $urutan = 1;
-        if ($lastRecord && preg_match('/(\d{4})$/', $lastRecord->sportif_id, $matches)) {
+        if ($lastRecord && preg_match('/[LP](\d+)$/', $lastRecord->sportif_id, $matches)) {
             $urutan = intval($matches[1]) + 1;
         }
 
-        $urutanStr = str_pad($urutan, 4, '0', STR_PAD_LEFT);
+        $urutanStr = str_pad((string) $urutan, 4, '0', STR_PAD_LEFT);
 
         return "SRF{$inisial}{$tahun}{$g}{$urutanStr}";
     }

@@ -578,17 +578,11 @@ class LandingController extends Controller
     private function rekapMedali(Event $event): array
     {
         try {
-            $hitung = $event->riwayat()
+            $baris = $event->riwayat()
                 ->whereIn('medali', ['emas', 'perak', 'perunggu'])
-                ->selectRaw('medali, COUNT(*) as jumlah')
-                ->groupBy('medali')
-                ->pluck('jumlah', 'medali');
+                ->get(['id', 'event_id', 'cabor_id', 'kategori', 'kab_kota_id', 'medali']);
 
-            return [
-                'emas'     => (int) $hitung->get('emas', 0),
-                'perak'    => (int) $hitung->get('perak', 0),
-                'perunggu' => (int) $hitung->get('perunggu', 0),
-            ];
+            return \App\Support\KlasemenMedali::hitungRekap($baris);
         } catch (Throwable $e) {
             Log::warning('Rekap medali publik gagal dihitung', ['pesan' => $e->getMessage()]);
             return ['emas' => 0, 'perak' => 0, 'perunggu' => 0];

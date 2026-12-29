@@ -16,6 +16,17 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        // Trust reverse proxy (e.g. Cloudflare Tunnel / Nginx) so scheme, host,
+        // and client IP headers (X-Forwarded-Proto/Host/For) are honored.
+        $trustedProxies = env('TRUSTED_PROXIES', '127.0.0.1,::1');
+        if ($trustedProxies !== '') {
+            $middleware->trustProxies(
+                at: $trustedProxies === '*'
+                    ? '*'
+                    : array_values(array_filter(array_map('trim', explode(',', $trustedProxies))))
+            );
+        }
+
         $middleware->statefulApi(); // Sanctum stateful sessions
         $middleware->redirectGuestsTo('/admin/login'); // ISO 27001 — Redirect ke halaman login admin
 

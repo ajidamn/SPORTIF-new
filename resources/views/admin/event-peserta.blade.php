@@ -569,10 +569,18 @@ function rebuildKlasemen(data) {
         return;
     }
     
-    // Hitung medali per kab/kota
+    // Hitung medali per kab/kota (1 medali per kombinasi unik cabor + nomor pertandingan + kontingen + jenis medali)
     const summary = {}; // { 'Kota Surabaya': {e:0, p:0, b:0} }
+    const terhitung = new Set();
     data.forEach(r => {
         if(!r.medali || r.medali === '-') return;
+        const katNorm = (r.kategori || '').trim().replace(/\s+/g, ' ').toLowerCase();
+        const kunci = (katNorm && r.kab_kota_id)
+            ? `${r.event_id || 0}|${r.cabor_id || 0}|${katNorm}|${r.kab_kota_id}|${r.medali}`
+            : `row:${r.id}`;
+        if (terhitung.has(kunci)) return;
+        terhitung.add(kunci);
+
         const kname = r.kab_kota?.name || 'Tanpa Kontingen';
         if(!summary[kname]) summary[kname] = {e:0, p:0, b:0};
         

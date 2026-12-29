@@ -738,11 +738,13 @@ class EventController extends Controller
             $data['medali_berlaku'] = $mode->medaliBerlaku();
             // Rekap hasil hanya untuk kegiatan berbasis medali. Pelatihan tidak
             // pernah memakai narasi medali.
-            $data['rekap_medali'] = $mode->medaliBerlaku() ? [
-                'emas'     => $event->riwayat()->where('medali', 'emas')->count(),
-                'perak'    => $event->riwayat()->where('medali', 'perak')->count(),
-                'perunggu' => $event->riwayat()->where('medali', 'perunggu')->count(),
-            ] : null;
+            $data['rekap_medali'] = $mode->medaliBerlaku()
+                ? \App\Support\KlasemenMedali::hitungRekap(
+                    $event->riwayat()
+                        ->whereIn('medali', ['emas', 'perak', 'perunggu'])
+                        ->get(['id', 'event_id', 'cabor_id', 'kategori', 'kab_kota_id', 'medali'])
+                )
+                : null;
             $data['jumlah_peserta'] = $event->riwayat()->count();
         }
 

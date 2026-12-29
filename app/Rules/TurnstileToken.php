@@ -51,14 +51,22 @@ class TurnstileToken implements ValidationRule
                 return;
             }
 
-            if (empty($data['hostname']) || !in_array($data['hostname'], (array)$allowedHostnames, true)) {
-                $fail('Verifikasi keamanan gagal (asal tidak diizinkan).');
-                return;
-            }
+            // Cloudflare's official dummy testing key returns hostname "example.com"
+            // without an action field; allow it only in local dev (e.g. Quick Tunnel).
+            $isLocalTestingKey = app()->environment('local')
+                && $secret === '1x0000000000000000000000000000000AA'
+                && !empty($data['metadata']['result_with_testing_key']);
 
-            if (empty($data['action']) || $data['action'] !== $this->expectedAction) {
-                $fail('Verifikasi keamanan gagal (tindakan tidak valid).');
-                return;
+            if (!$isLocalTestingKey) {
+                if (empty($data['hostname']) || !in_array($data['hostname'], (array)$allowedHostnames, true)) {
+                    $fail('Verifikasi keamanan gagal (asal tidak diizinkan).');
+                    return;
+                }
+
+                if (empty($data['action']) || $data['action'] !== $this->expectedAction) {
+                    $fail('Verifikasi keamanan gagal (tindakan tidak valid).');
+                    return;
+                }
             }
         } catch (\Exception $e) {
             Log::error('Turnstile verification error: ' . $e->getMessage());

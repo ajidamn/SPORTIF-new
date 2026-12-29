@@ -171,12 +171,13 @@ class DashboardApiController extends Controller
         });
 
         $riwayats = $qRiwayat->get();
+        $riwayatsTerhitung = \App\Support\KlasemenMedali::deduplikasi($riwayats);
 
         $rekap_medali = ['emas' => 0, 'perak' => 0, 'perunggu' => 0, 'total' => 0];
         $medali_per_cabor_map = [];
         $trend_tahunan_map = [];
 
-        foreach ($riwayats as $r) {
+        foreach ($riwayatsTerhitung as $r) {
             $m = strtolower($r->medali);
             if (isset($rekap_medali[$m])) {
                 $rekap_medali[$m]++;
